@@ -1,0 +1,28 @@
+name: Aircrafts
+version: ${version}
+main: dev.aircrafts.AircraftsPlugin
+api-version: '26.4'
+author: Aircrafts
+description: Standalone Boeing 787 Dreamliner aircraft plugin with 10 passenger seats, realistic flight physics, pilot hotbar swap, vanilla cockpit menus, 25,000 fuel tank, GPWS, BlueMap, and ResourcePackManager auto-push.
+softdepend: [BlueMap, ResourcePackManager]
+
+commands:
+  aircraft:
+    description: Spawn, board, refuel, and control Boeing 787 aircraft and runways
+    aliases: [airplane, plane, b787, ac, aircrafts]
+    usage: /airplane [cockpit|spawn|remove|board|exit|takeoff|land|abort|throttle|autopilot|fuel|oil|passengers|rings|runway|block|runways|gpws|status|reload]
+    permission: aircrafts.use
+
+permissions:
+  aircrafts.use:
+    description: Allows spawning, boarding, and flying Boeing 787 aircraft
+    default: true
+  aircrafts.spawn:
+    description: Allows spawning and removing Boeing 787 aircraft
+    default: true
+  aircrafts.runway.build:
+    description: Allows generating realistic 2000-block runways with /aircraft runway
+    default: op
+  aircrafts.admin:
+    description: Allows reloading Aircrafts config, pushing packs to ResourcePackManager, and removing any aircraft
+    default: op

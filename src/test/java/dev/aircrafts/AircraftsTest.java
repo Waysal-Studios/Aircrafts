@@ -1,0 +1,227 @@
+package dev.aircrafts;
+
+import dev.aircrafts.cockpit.PilotInventoryManager;
+import dev.aircrafts.config.AircraftsConfig;
+import dev.aircrafts.flight.FlightMath;
+import dev.aircrafts.integration.AircraftBlueMapBridge;
+import dev.aircrafts.integration.AircraftResourcePackInstaller;
+import dev.aircrafts.model.AircraftSeatLayout;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class AircraftsTest {
+
+    @Test
+    void seatLayoutHasOneCockpitAndTenDistinctPassengerSeats() {
+        assertEquals(10, AircraftSeatLayout.PASSENGER_SEAT_COUNT);
+        assertEquals(11, AircraftSeatLayout.TOTAL_SEATS);
+        assertEquals(10, AircraftSeatLayout.PASSENGER_SEATS.size());
+
+        Set<String> codes = new HashSet<>();
+        for (AircraftSeatLayout.SeatSpec seat : AircraftSeatLayout.PASSENGER_SEATS) {
+            assertTrue(codes.add(seat.code()), "Duplicate seat code: " + seat.code());
+            // All passenger seats should be behind cockpit
+            assertTrue(seat.localZ() < AircraftSeatLayout.PILOT_SEAT.localZ());
+        }
+        assertEquals(4, PilotInventoryManager.CENTER_COCKPIT_SLOT);
+        assertEquals(4, PilotInventoryManager.ControlAction.values().length,
+                "Pilot hotbar should only have 4 controls: Throttle Down, Throttle Up, Cockpit Menu, Leave Cockpit");
+    }
+
+    @Test
+    void quaternionRotationMatchesMinecraftYawAndPitch() {
+        // Yaw = 0 -> nose (+Z) points South (0, 0, +1)
+        Quaternionf qSouth = AircraftSeatLayout.buildRotation(0f, 0f, 0f);
+        Vector3f vSouth = AircraftSeatLayout.rotateLocal(qSouth, 0f, 0f, 1f);
+        assertEquals(0.0, vSouth.x, 1e-4);
+        assertEquals(0.0, vSouth.y, 1e-4);
+        assertEquals(1.0, vSouth.z, 1e-4);
+
+        // Yaw = 90 -> West (-X)
+        Quaternionf qWest = AircraftSeatLayout.buildRotation(90f, 0f, 0f);
+        Vector3f vWest = AircraftSeatLayout.rotateLocal(qWest, 0f, 0f, 1f);
+        assertEquals(-1.0, vWest.x, 1e-4);
+        assertEquals(0.0, vWest.z, 1e-4);
+
+        // Pitch = -30 (nose up) -> +Y > 0
+        Quaternionf qClimb = AircraftSeatLayout.buildRotation(0f, -30f, 0f);
+        Vector3f vClimb = AircraftSeatLayout.rotateLocal(qClimb, 0f, 0f, 1f);
+        assertTrue(vClimb.y > 0.45, "Expected nose-up +Y, got " + vClimb.y);
+    }
+
+    @Test
+    void configDefaultsMatchFuel25000AndRunwaySpecs() {
+        var in = getClass().getClassLoader().getResourceAsStream("config.yml");
+        assertNotNull(in);
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
+        AircraftsConfig cfg = new AircraftsConfig(yaml, null);
+
+        assertEquals(25000, cfg.getFuelMaxCapacity());
+        assertEquals(1500.0, cfg.getTakeoffMinRunwayDistance(), 0.01);
+        assertEquals(1700.0, cfg.getLandingTargetRolloutDistance(), 0.01);
+        assertEquals(500.0, cfg.getAutopilotCruiseAltitudeY(), 0.01);
+        assertTrue(cfg.getFlightCruiseSpeedBps() >= 80.0, "Boeing 787 cruise speed should exceed Elytra cap");
+        assertTrue(cfg.getFlightMaxSpeedBps() >= 100.0, "Boeing 787 max speed should reach jetliner speeds");
+        assertTrue(cfg.getAutopilotCruiseSpeedBps() >= 85.0, "Autopilot cruise should fly at jetliner speed");
+        assertTrue(cfg.isRpmAutoPush());
+        assertTrue(cfg.isGpwsEnabled());
+        assertTrue(cfg.isBlueMapEnabled());
+    }
+
+    @Test
+    void pluginYmlDeclaresPaper264AndSoftDepends() {
+        var in = getClass().getClassLoader().getResourceAsStream("plugin.yml");
+        assertNotNull(in);
+        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
+        assertEquals("Aircrafts", yaml.getString("name"));
+        assertEquals("26.4", yaml.getString("api-version"));
+        assertTrue(yaml.getStringList("softdepend").contains("ResourcePackManager"));
+        assertTrue(yaml.getStringList("softdepend").contains("BlueMap"));
+        assertNotNull(yaml.getConfigurationSection("commands.aircraft"));
+        assertTrue(yaml.getStringList("commands.aircraft.aliases").contains("airplane"));
+    }
+
+    @Test
+    void resourcePackZipContainsValidBoeing787ModelsTextureAndGpwsAudio() throws Exception {
+        byte[] zip1 = AircraftResourcePackInstaller.buildResourcePackZipBytes(getClass().getClassLoader());
+        byte[] zip2 = AircraftResourcePackInstaller.buildResourcePackZipBytes(getClass().getClassLoader());
+        assertEquals(AircraftResourcePackInstaller.sha256Hex(zip1),
+                AircraftResourcePackInstaller.sha256Hex(zip2), "Resource pack ZIP must be deterministic");
+
+        Map<String, byte[]> entries = new HashMap<>();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zip1))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                entries.put(entry.getName(), zis.readAllBytes());
+            }
+        }
+
+        for (String expected : AircraftResourcePackInstaller.PACK_ENTRIES) {
+            assertTrue(entries.containsKey(expected), "Missing ZIP entry: " + expected);
+            assertTrue(entries.get(expected).length > 10, "Empty ZIP entry: " + expected);
+        }
+
+        // Verify valid PNG magic signature on boeing_787.png and oil_fuel.png
+        byte[] png = entries.get("assets/aircrafts/textures/item/boeing_787.png");
+        assertEquals((byte) 0x89, png[0]);
+        assertEquals('P', (char) png[1]);
+        assertEquals('N', (char) png[2]);
+        assertEquals('G', (char) png[3]);
+
+        byte[] oilPng = entries.get("assets/aircrafts/textures/item/oil_fuel.png");
+        assertNotNull(oilPng);
+        assertEquals((byte) 0x89, oilPng[0]);
+        assertEquals('P', (char) oilPng[1]);
+        assertEquals('N', (char) oilPng[2]);
+        assertEquals('G', (char) oilPng[3]);
+
+        // Verify valid OGG magic signature on GPWS audio
+        byte[] ogg = entries.get("assets/aircrafts/sounds/gpws/terrain_pull_up.ogg");
+        assertEquals("OggS", new String(ogg, 0, 4, StandardCharsets.US_ASCII));
+
+        // Verify both 3D models bake the 180-degree Y forward alignment into display.fixed (prevents rightRotation spin!)
+        String groundJson = new String(entries.get("assets/aircrafts/models/item/boeing_787_ground.json"), StandardCharsets.UTF_8);
+        String airborneJson = new String(entries.get("assets/aircrafts/models/item/boeing_787_airborne.json"), StandardCharsets.UTF_8);
+        assertTrue(groundJson.contains("\"fixed\"") && groundJson.contains("180"),
+                "Ground model must bake 180 deg Y fixed rotation");
+        assertTrue(airborneJson.contains("\"fixed\"") && airborneJson.contains("180"),
+                "Airborne model must bake 180 deg Y fixed rotation");
+    }
+
+    @Test
+    void runwayYamlRoundTripMatchesElytraFlySchema() throws Exception {
+        Path tmp = Files.createTempFile("elytrafly-runways-sync-", ".yml");
+        try {
+            dev.aircrafts.runway.SavedRunway sample = new dev.aircrafts.runway.SavedRunway(
+                    "KJFK-04L", "world", dev.aircrafts.runway.RunwayType.BOTH,
+                    true, 100.5, 65.0, 200.5,
+                    true, 100.5, 65.0, 2200.5);
+            assertTrue(dev.aircrafts.runway.RunwayRegistry.writeRunwaysToFile(tmp.toFile(), java.util.List.of(sample)));
+
+            Map<String, dev.aircrafts.runway.SavedRunway> loaded = dev.aircrafts.runway.RunwayRegistry.readRunwaysFromFile(tmp.toFile());
+            assertEquals(1, loaded.size());
+            dev.aircrafts.runway.SavedRunway r = loaded.get("kjfk-04l");
+            assertNotNull(r);
+            assertEquals("KJFK-04L", r.getName());
+            assertEquals(2000.0, r.getLength(), 0.01);
+            assertTrue(r.isComplete());
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    @Test
+    void zeroChestMenusUsedAnywhereInSource() throws Exception {
+        Path srcDir = Path.of("src/main/java");
+        assertTrue(Files.isDirectory(srcDir));
+        try (var walk = Files.walk(srcDir)) {
+            for (Path p : walk.filter(f -> f.toString().endsWith(".java")).toList()) {
+                String content = Files.readString(p, StandardCharsets.UTF_8);
+                assertFalse(content.contains("createInventory("),
+                        "Chest inventory GUI found in " + p + " — must use Vanilla Server Dialogs only!");
+            }
+        }
+    }
+
+    @Test
+    void landingRolloutAndAutopilotAndBlueMapMathWorkCorrectly() {
+        double brakeDecel = FlightMath.computeLandingBrakeDecel(32.0, 32.0, 2.2, 1700.0);
+        double estStop = FlightMath.estimateStoppingDistance(32.0, 2.2, brakeDecel);
+        assertEquals(1700.0, estStop, 1.0);
+
+        // Straight-in ILS autoland forward localizer never circles behind aircraft
+        FlightMath.AutolandStepResult ils = FlightMath.computeAutolandFinalStep(
+                0, 180, -800, 0f, 5f, new Vector(0, -0.1, 1.4),
+                0, 64, 0, 0f, 2000.0, 28.0, 65.0, 64.0);
+        assertFalse(ils.missedApproach());
+        assertTrue(Math.abs(FlightMath.normalizeAngleDelta(0f, ils.newYaw())) <= 30.0);
+
+        String html = AircraftBlueMapBridge.buildBoeing787MarkerHtml(
+                "B787-781", "Pilot1", 6, "AP CRUISE", 180.0, 70.0, "KT",
+                500.0, 24000, 25000, true, "KJFK", 1000, 64, 2000, 1500.0, "00:42");
+        assertTrue(html.contains("B787-781"));
+        assertTrue(html.contains("PAX 6/10"));
+        assertTrue(html.contains("FUEL 24000/25000"));
+    }
+
+    @Test
+    void routeNavigationCirclesArePerpendicularWithExactRadius() {
+        Vector center = new Vector(100, 450, 200);
+        Vector tangent = new Vector(0.6, -0.1, 0.8).normalize();
+        double radius = 8.0;
+
+        var pts = dev.aircrafts.hud.RouteNavigationRenderer.computeCirclePoints(center, tangent, radius, 24);
+        assertEquals(24, pts.size());
+        for (Vector pt : pts) {
+            Vector offset = pt.clone().subtract(center);
+            assertEquals(radius, offset.length(), 1e-4, "Every circle point must lie at exact radius");
+            assertEquals(0.0, offset.dot(tangent), 1e-4, "Circle plane must be perpendicular to route tangent");
+        }
+
+        // Verify recommended rings are generated along a route to a destination
+        var rings = dev.aircrafts.hud.RouteNavigationRenderer.computeRecommendedRings(
+                0, 300, 0, dev.aircrafts.flight.FlightPhase.AIRBORNE,
+                true, 0, 64, 2500, false,
+                null, false, false, 0, 0, 0,
+                500.0, 1600.0, 36.0, 90.0, 8.0, 5);
+        assertFalse(rings.isEmpty(), "Should generate 3D route circles ahead along the flight path");
+        assertEquals(dev.aircrafts.hud.RouteNavigationRenderer.RingStyle.NEXT_GATE, rings.get(0).style());
+    }
+}

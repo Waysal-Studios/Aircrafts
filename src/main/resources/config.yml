@@ -1,0 +1,182 @@
+# ==============================================================================
+# Aircrafts Configuration (PaperMC 26.4)
+# Short Boeing 787 Dreamliner (1 Cockpit + 10 Passenger Seats, 25,000 Fuel Tank)
+# ==============================================================================
+
+aircraft:
+  # Visual scale applied to the 3D Boeing 787 ItemDisplay model (6.0 ≈ 16.5m long x 18m wingspan)
+  model-scale: 6.0
+  # Vertical pivot height (blocks above wheel contact) for fuselage center (at scale 6.0, 8/16 * 6.0 = 3.0)
+  pivot-height-blocks: 3.0
+  # Maximum Boeing 787 aircraft allowed per player (admins bypass)
+  max-per-player: 3
+  # Automatically remove aircraft that have been empty and idle for this many minutes (0 = never)
+  idle-despawn-minutes: 0
+  # Maximum banking roll angle (degrees) when turning
+  max-bank-roll-deg: 28.0
+  # Manual yaw steering speed (degrees/sec) using A/D keys in flight
+  manual-yaw-rate-deg-per-sec: 48.0
+  # Manual pitch steering speed (degrees/sec) using Jump/Sneak or hotbar controls
+  manual-pitch-rate-deg-per-sec: 32.0
+  # Allow manual camera/look steering assist in addition to A/D + hotbar controls
+  camera-steer-assist: false
+
+# ------------------------------------------------------------------------------
+# Takeoff Roll (~1500-block heavy aircraft runway takeoff)
+# ------------------------------------------------------------------------------
+takeoff:
+  initial-speed-bps: 5.0
+  liftoff-speed-bps: 52.0
+  acceleration-bps2: 0.92
+  coast-deceleration-bps2: 4.5
+  min-runway-distance: 1500.0
+  max-heading-deviation-deg: 18.0
+  max-centerline-drift: 18.0
+  flatness-tolerance-y: 0.75
+  liftoff-climb-pitch-deg: 14.0
+  lookahead-scan-blocks: 24
+
+# ------------------------------------------------------------------------------
+# Airborne Aircraft Physics (Aircraft flies independently — player does not use Elytra)
+# ------------------------------------------------------------------------------
+flight:
+  stall-speed-bps: 14.0
+  high-pitch-climb-deg: 30.0
+  # Boeing 787 jetliner cruise speed (blocks/sec — ~3x faster than Elytra!)
+  cruise-speed-bps: 85.0
+  # Maximum throttle airspeed (blocks/sec — up to 110 b/s at 100% TOGA!)
+  max-speed-bps: 110.0
+  # Overspeed warning threshold (blocks/sec)
+  overspeed-bps: 120.0
+  turn-inertia: 0.24
+  level-lift-assist: 0.032
+  throttle-rate-per-second: 55.0
+  airbrake-deceleration-bps2: 14.0
+  approach-target-speed-bps: 32.0
+
+# ------------------------------------------------------------------------------
+# Autopilot (XYZ Waypoint + Dual Takeoff/Landing Runways & Sides + Y=500 Cruise)
+# ------------------------------------------------------------------------------
+autopilot:
+  # High-speed Boeing 787 Autopilot cruise speed (blocks/sec)
+  cruise-speed-bps: 90.0
+  cruise-altitude-y: 500.0
+  descent-start-distance: 1600.0
+  turn-rate-deg-per-sec: 65.0
+  max-climb-pitch-deg: 22.0
+  max-descent-pitch-deg: 18.0
+  arrival-radius: 36.0
+  engage-approach-on-arrival: true
+
+# ------------------------------------------------------------------------------
+# Onboard Fuel Tank (Up to 25,000 Firework Rockets + Ground & Wall Crash Explosions)
+# ------------------------------------------------------------------------------
+fuel:
+  enabled: true
+  # Maximum capacity of each Boeing 787 fuel tank (default: 25,000 rockets)
+  max-capacity: 25000
+  # Default fuel pre-loaded when spawning a new Boeing 787 (0..25000)
+  default-spawn-fuel: 500
+  require-fuel-for-takeoff: true
+  # Seconds of flight at 100% throttle before 1 unit of fuel is consumed
+  consume-interval-seconds: 6.0
+  boost-burn-multiplier: 1.40
+  crash-explosion-base-power: 3.0
+  crash-explosion-power-per-rocket: 0.04
+  crash-explosion-max-power: 7.5
+  crash-fire-patches: 16
+  crash-explosion-break-blocks: true
+  wall-crash-min-speed-bps: 14.0
+  wall-crash-explosion-power: 3.0
+
+# ------------------------------------------------------------------------------
+# GPWS Terrain Pull-Up Warnings & ResourcePackManager Auto-Push (Model + Texture + Audio)
+# ------------------------------------------------------------------------------
+gpws:
+  enabled: true
+  forward-lookahead-seconds: 2.4
+  low-altitude-blocks: 16.0
+  lava-warning-extra-blocks: 8.0
+  min-alert-speed-bps: 11.0
+  audio-repeat-ticks: 158
+
+resourcepack:
+  # Automatically package Aircrafts-Boeing787.zip (texture + 3D models + GPWS audio),
+  # push into ResourcePackManager's mixer/merger folder, and reload on first launch!
+  auto-push-rpm: true
+  # "auto" resolves to plugins/ResourcePackManager/mixer
+  rpm-mixer-folder: "auto"
+  rpm-reload-command: "rspm reload"
+  rpm-reload-delay-ticks: 60
+
+# ------------------------------------------------------------------------------
+# BlueMap Real-Time 60 FPS Aircraft Tracking (softdepend: BlueMap)
+# ------------------------------------------------------------------------------
+bluemap:
+  enabled: true
+  update-interval-ticks: 4
+  marker-set-label: "Boeing 787 Flights (Aircrafts)"
+  show-flight-path-line: true
+
+# ------------------------------------------------------------------------------
+# Landing Rollout (~1700 blocks straight flat runway + Auto-Taxi to Runway Block)
+# ------------------------------------------------------------------------------
+landing:
+  min-rollout-speed-bps: 8.0
+  target-rollout-distance: 1700.0
+  reference-touchdown-speed-bps: 32.0
+  coast-decel-multiplier: 0.75
+  stop-speed-bps: 2.2
+  auto-taxi-to-runway-block: true
+  taxi-speed-bps: 8.0
+  max-heading-deviation-deg: 22.0
+  flatness-tolerance-y: 0.85
+  max-safe-descent-bps: 11.5
+  overrun-crash-speed-bps: 12.0
+  max-crash-damage: 10.0
+  non-lethal-crashes: false
+
+# ------------------------------------------------------------------------------
+# Effects, Cockpit HUD & 3D Route Navigation Circles
+# ------------------------------------------------------------------------------
+effects:
+  hud-enabled: true
+  sounds-enabled: true
+  particles-enabled: true
+  speed-unit: "KT"
+  # Show 3D glowing navigation circles in the sky along the recommended route
+  route-rings-enabled: true
+  # Spacing (blocks) between consecutive 3D navigation route circles
+  route-ring-spacing-blocks: 90.0
+  # Radius (blocks) of each 3D sky navigation circle
+  route-ring-radius-blocks: 8.0
+  # Number of circles rendered ahead of the aircraft (1..8)
+  route-ring-max-visible: 5
+  # Particle points around each 3D circle (16..36)
+  route-ring-segments: 24
+
+# ------------------------------------------------------------------------------
+# Invalid Runway Surface Materials
+# ------------------------------------------------------------------------------
+invalid-runway-blocks:
+  - WATER
+  - LAVA
+  - COBWEB
+  - HONEY_BLOCK
+  - SOUL_SAND
+  - SLIME_BLOCK
+  - MAGMA_BLOCK
+  - CACTUS
+  - SWEET_BERRY_BUSH
+  - POWDER_SNOW
+  - OAK_LEAVES
+  - SPRUCE_LEAVES
+  - BIRCH_LEAVES
+  - JUNGLE_LEAVES
+  - ACACIA_LEAVES
+  - DARK_OAK_LEAVES
+  - MANGROVE_LEAVES
+  - CHERRY_LEAVES
+  - AZALEA_LEAVES
+  - FLOWERING_AZALEA_LEAVES
+  - PALE_OAK_LEAVES

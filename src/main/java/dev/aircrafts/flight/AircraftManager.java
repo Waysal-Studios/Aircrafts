@@ -1,0 +1,1361 @@
+package dev.aircrafts.flight;
+
+import dev.aircrafts.AircraftsPlugin;
+import dev.aircrafts.cockpit.PilotInventoryManager;
+import dev.aircrafts.config.AircraftsConfig;
+import dev.aircrafts.hud.AircraftHud;
+import dev.aircrafts.hud.RouteNavigationRenderer;
+import dev.aircrafts.model.AircraftSeatLayout;
+import dev.aircrafts.model.Boeing787Aircraft;
+import dev.aircrafts.runway.RunwayRegistry;
+import dev.aircrafts.runway.SavedRunway;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
+import org.bukkit.Input;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Core simulation & fleet manager for all spawned Boeing 787 Dreamliner aircraft.
+ *
+ * <p>Drives every aircraft's independent 3D rigid-body physics at 20Hz without requiring
+ * players to fly with Elytra — handling cockpit boarding/hotbar swap, 10 passenger seats,
+ * ~1500m takeoff rolls, airborne aerodynamics + banking roll, Y=500 autopilot + 1400m
+ * straight-in terrain-checked ILS autoland + flare, ~1750m landing rollouts, post-landing
+ * taxi, 25,000-rocket fuel consumption, ground/wall crash fireballs, and GPWS alerts.</p>
+ */
+public final class AircraftManager {
+
+    private static final double STRAIGHT_IN_FAF_DISTANCE = 1400.0;
+    private static final double STRAIGHT_IN_FAF_HEIGHT = 240.0;
+
+    private final AircraftsPlugin plugin;
+    private final PilotInventoryManager pilotInventoryManager;
+    private final RunwayRegistry runwayRegistry;
+    private final Map<UUID, Boeing787Aircraft> aircraftById = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> playerToAircraft = new ConcurrentHashMap<>();
+    private final AtomicInteger callsignSeq = new AtomicInteger(780);
+    private final Random random = new Random();
+
+    private BukkitTask simulationTask;
+    private long currentTick = 0L;
+
+    public AircraftManager(AircraftsPlugin plugin, PilotInventoryManager pilotInventoryManager,
+                           RunwayRegistry runwayRegistry) {
+        this.plugin = plugin;
+        this.pilotInventoryManager = pilotInventoryManager;
+        this.runwayRegistry = runwayRegistry;
+    }
+
+    public void start() {
+        stop();
+        this.simulationTask = Bukkit.getScheduler().runTaskTimer(plugin, this::tickAll, 1L, 1L);
+    }
+
+    public void stop() {
+        if (simulationTask != null) {
+            simulationTask.cancel();
+            simulationTask = null;
+        }
+    }
+
+    public void despawnAll() {
+        for (Boeing787Aircraft ac : new ArrayList<>(aircraftById.values())) {
+            for (Player occ : ac.getAllOccupants()) {
+                if (ac.isPilot(occ)) {
+                    pilotInventoryManager.restoreInventory(occ);
+                }
+                playerToAircraft.remove(occ.getUniqueId());
+            }
+            ac.despawnEntities();
+        }
+        aircraftById.clear();
+        playerToAircraft.clear();
+    }
+
+    // -------------------------------------------------------------------------
+    // Spawning, Lookup & Removal
+    // -------------------------------------------------------------------------
+
+    public Boeing787Aircraft spawnBoeing787(Player owner, String customCallsign) {
+        AircraftsConfig config = plugin.getPluginConfig();
+        if (!owner.hasPermission("aircrafts.admin")) {
+            long owned = aircraftById.values().stream()
+                    .filter(a -> a.getOwnerId().equals(owner.getUniqueId()))
+                    .count();
+            if (owned >= config.getMaxPerPlayer()) {
+                owner.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text("You already have " + owned + "/" + config.getMaxPerPlayer()
+                                + " Boeing 787 aircraft spawned. Remove one with /aircraft remove.", NamedTextColor.RED)));
+                return null;
+            }
+        }
+
+        Location loc = owner.getLocation().clone();
+        // Snap cleanly to the supporting ground surface right beneath the player
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(loc, config);
+        if (surf.validRunwaySurface()) {
+            loc.setY(surf.surfaceY());
+        }
+        loc.setPitch(0f);
+
+        String callsign = (customCallsign != null && !customCallsign.isBlank())
+                ? customCallsign.trim()
+                : "B787-" + callsignSeq.incrementAndGet();
+
+        UUID id = UUID.randomUUID();
+        Boeing787Aircraft ac = new Boeing787Aircraft(
+                id, callsign, owner.getUniqueId(), owner.getName(), loc, config.getFuelDefaultSpawnFuel());
+        ac.setLastOccupiedTick(currentTick);
+        ac.spawnEntities(plugin, config);
+        aircraftById.put(id, ac);
+
+        owner.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("Spawned Short Boeing 787 ", NamedTextColor.GREEN))
+                .append(Component.text(callsign, NamedTextColor.GOLD, TextDecoration.BOLD))
+                .append(Component.text(" (1 Cockpit + 10 Passenger Seats, Fuel " + ac.getFuelCount()
+                        + "/" + config.getFuelMaxCapacity() + ").", NamedTextColor.GRAY)));
+        owner.sendMessage(Component.text(" Right-click the front Cockpit Area to pilot (swaps hotbar to flight controls), or mid-cabin to sit as a passenger!", NamedTextColor.YELLOW));
+        if (config.isSoundsEnabled()) {
+            owner.playSound(loc, Sound.BLOCK_ANVIL_USE, 0.6f, 1.4f);
+        }
+        return ac;
+    }
+
+    public boolean removeAircraft(Boeing787Aircraft ac, Player actor) {
+        if (ac == null) return false;
+        if (actor != null && !actor.hasPermission("aircrafts.admin") && !ac.getOwnerId().equals(actor.getUniqueId())) {
+            actor.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Only the aircraft owner or an admin can remove " + ac.getCallsign() + ".", NamedTextColor.RED)));
+            return false;
+        }
+        for (Player occ : ac.getAllOccupants()) {
+            boolean wasPilot = ac.isPilot(occ);
+            ac.ejectPlayer(occ);
+            playerToAircraft.remove(occ.getUniqueId());
+            if (wasPilot) {
+                pilotInventoryManager.restoreInventory(occ);
+            }
+            occ.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Boeing 787 " + ac.getCallsign() + " was removed.", NamedTextColor.YELLOW)));
+        }
+        ac.despawnEntities();
+        aircraftById.remove(ac.getAircraftId());
+        if (actor != null) {
+            actor.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Removed Boeing 787 " + ac.getCallsign() + ".", NamedTextColor.GREEN)));
+        }
+        return true;
+    }
+
+    public Collection<Boeing787Aircraft> getAllAircraft() {
+        return aircraftById.values();
+    }
+
+    public Boeing787Aircraft getAircraft(UUID aircraftId) {
+        return aircraftId == null ? null : aircraftById.get(aircraftId);
+    }
+
+    public Boeing787Aircraft getAircraftForPlayer(Player player) {
+        if (player == null) return null;
+        UUID id = playerToAircraft.get(player.getUniqueId());
+        if (id != null) {
+            Boeing787Aircraft ac = aircraftById.get(id);
+            if (ac != null && ac.isOccupant(player)) {
+                return ac;
+            }
+            playerToAircraft.remove(player.getUniqueId());
+        }
+        return null;
+    }
+
+    public Boeing787Aircraft getPilotedAircraft(Player player) {
+        Boeing787Aircraft ac = getAircraftForPlayer(player);
+        return (ac != null && ac.isPilot(player)) ? ac : null;
+    }
+
+    public Boeing787Aircraft findNearestAircraft(Location loc, double maxRadius) {
+        if (loc == null || loc.getWorld() == null) return null;
+        Boeing787Aircraft best = null;
+        double bestDistSq = maxRadius * maxRadius;
+        for (Boeing787Aircraft ac : aircraftById.values()) {
+            if (ac.getWorld() == null || !ac.getWorld().equals(loc.getWorld())) continue;
+            double dx = ac.getX() - loc.getX();
+            double dy = ac.getY() - loc.getY();
+            double dz = ac.getZ() - loc.getZ();
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < bestDistSq) {
+                bestDistSq = d2;
+                best = ac;
+            }
+        }
+        return best;
+    }
+
+    // -------------------------------------------------------------------------
+    // Boarding Cockpit (with Temporary Inventory Swap) & 10 Passenger Seats
+    // -------------------------------------------------------------------------
+
+    public boolean boardCockpit(Player player, Boeing787Aircraft ac) {
+        if (ac == null || !ac.isValid()) return false;
+        if (ac.isPilot(player)) {
+            return true;
+        }
+        Player currentPilot = ac.getPilot();
+        if (currentPilot != null && !currentPilot.getUniqueId().equals(player.getUniqueId())) {
+            player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Cockpit is already occupied by " + currentPilot.getName()
+                            + ". Right-click the middle fuselage to sit in the 10-seat passenger cabin!", NamedTextColor.YELLOW)));
+            return false;
+        }
+
+        // Leave any previous aircraft first
+        exitAircraft(player, true);
+
+        if (!ac.seatPilot(player)) {
+            return false;
+        }
+        playerToAircraft.put(player.getUniqueId(), ac.getAircraftId());
+        ac.setLastOccupiedTick(currentTick);
+
+        // Temporarily back up & clear player's inventory and install the 9 flight control items (Slot 4 = Cockpit Menu)
+        pilotInventoryManager.enterCockpitHotbar(player);
+
+        player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("Entered Boeing 787 " + ac.getCallsign() + " cockpit! ", NamedTextColor.GREEN))
+                .append(Component.text("W/S = Pitch Up/Down, A/D = Steer, Hotbar = Throttle Down / Throttle Up / Cockpit (Center) / Leave Cockpit.", NamedTextColor.YELLOW)));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            player.playSound(player.getLocation(), Sound.BLOCK_IRON_DOOR_CLOSE, 0.8f, 1.2f);
+        }
+        return true;
+    }
+
+    public boolean boardPassenger(Player player, Boeing787Aircraft ac) {
+        if (ac == null || !ac.isValid()) return false;
+        if (ac.isOccupant(player)) {
+            if (ac.isPilot(player)) {
+                player.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.YELLOW)
+                        .append(Component.text("You are currently piloting in the cockpit. Exit first to switch to a passenger seat.", NamedTextColor.YELLOW)));
+            }
+            return true;
+        }
+        exitAircraft(player, true);
+
+        String seatCode = ac.seatPassenger(player);
+        if (seatCode == null) {
+            player.sendMessage(Component.text("[Cabin] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("All " + AircraftSeatLayout.PASSENGER_SEAT_COUNT + " passenger seats are full!", NamedTextColor.RED)));
+            return false;
+        }
+        playerToAircraft.put(player.getUniqueId(), ac.getAircraftId());
+        ac.setLastOccupiedTick(currentTick);
+
+        player.sendMessage(Component.text("[Cabin] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("Seated in Boeing 787 " + ac.getCallsign() + " — Seat ", NamedTextColor.GREEN))
+                .append(Component.text(seatCode, NamedTextColor.GOLD, TextDecoration.BOLD))
+                .append(Component.text(" (" + ac.getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT
+                        + " passengers). Use /aircraft exit to disembark.", NamedTextColor.GRAY)));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_CHIME, 0.8f, 1.3f);
+        }
+        return true;
+    }
+
+    public boolean exitAircraft(Player player, boolean force) {
+        Boeing787Aircraft ac = getAircraftForPlayer(player);
+        if (ac == null) {
+            // Still ensure inventory isn't stuck in pilot hotbar mode
+            if (pilotInventoryManager.isInPilotHotbarMode(player.getUniqueId())) {
+                pilotInventoryManager.restoreInventory(player);
+            }
+            return false;
+        }
+
+        boolean wasPilot = ac.isPilot(player);
+        if (!force && ac.getPhase() != FlightPhase.PARKED && ac.getCurrentSpeedBps() > 5.0 && !wasPilot) {
+            player.sendMessage(Component.text("[Cabin] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Fasten seatbelt! Aircraft is moving. Use /aircraft exit to disembark anyway.", NamedTextColor.YELLOW)));
+            return false;
+        }
+
+        ac.ejectPlayer(player);
+        playerToAircraft.remove(player.getUniqueId());
+
+        if (wasPilot) {
+            pilotInventoryManager.restoreInventory(player);
+            // If left on ground rolling slowly, bring to safe park
+            if (ac.getPhase() == FlightPhase.TAXIING || (ac.getPhase() == FlightPhase.TAKEOFF_ROLL && !ac.isAutopilotEnabled())) {
+                ac.resetToParked(currentTick);
+            }
+        }
+
+        if (player.isOnline() && !player.isDead()) {
+            Location safeExit = ac.getSafeExitLocation();
+            player.teleport(safeExit);
+            player.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text(wasPilot
+                            ? "Exited cockpit of " + ac.getCallsign() + ". Original inventory restored!"
+                            : "Disembarked from Boeing 787 " + ac.getCallsign() + ".", NamedTextColor.GREEN)));
+        }
+        return true;
+    }
+
+    /**
+     * Handles unexpected dismount (quit/death/manual shift when parked).
+     */
+    public void handleForcedCleanup(Player player) {
+        Boeing787Aircraft ac = getAircraftForPlayer(player);
+        boolean wasPilot = (ac != null && ac.isPilot(player))
+                || pilotInventoryManager.isInPilotHotbarMode(player.getUniqueId());
+        if (ac != null) {
+            ac.ejectPlayer(player);
+        }
+        playerToAircraft.remove(player.getUniqueId());
+        if (wasPilot) {
+            pilotInventoryManager.restoreInventory(player);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Pilot Flight Actions (Takeoff, Land, Abort, Throttle, Pitch, Autopilot)
+    // -------------------------------------------------------------------------
+
+    public void startTakeoffRoll(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("You must be inside a Boeing 787 cockpit to start takeoff!", NamedTextColor.RED)));
+            return;
+        }
+        AircraftsConfig config = plugin.getPluginConfig();
+        if (ac.getPhase() == FlightPhase.AIRBORNE) {
+            pilot.sendMessage(Component.text("[Takeoff] ", NamedTextColor.YELLOW)
+                    .append(Component.text("Aircraft is already airborne!", NamedTextColor.YELLOW)));
+            return;
+        }
+        if (config.isFuelEnabled() && config.isFuelRequireForTakeoff() && ac.getFuelCount() <= 0) {
+            pilot.sendMessage(Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Fuel tank is EMPTY (0/" + config.getFuelMaxCapacity()
+                            + ")! Open the Cockpit Menu -> Fuel Tank to load Firework Rockets.", NamedTextColor.RED)));
+            return;
+        }
+
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(ac.getLocation(), config);
+        if (!surf.validRunwaySurface()) {
+            pilot.sendMessage(Component.text("[Takeoff] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Cannot start takeoff here (" + surf.failureReason()
+                            + "). Position the Boeing 787 on a flat runway!", NamedTextColor.RED)));
+            return;
+        }
+
+        // Check selected takeoff runway or auto-detect nearby saved runway
+        SavedRunway takeoffRwy = null;
+        boolean reverse = false;
+        if (ac.getSelectedTakeoffRunwayName() != null) {
+            Optional<SavedRunway> sel = runwayRegistry.getRunway(ac.getSelectedTakeoffRunwayName());
+            if (sel.isPresent() && sel.get().isComplete() && sel.get().allowsTakeoff()
+                    && runwayRegistry.isAtRunwayTakeoffZone(ac.getLocation(), sel.get(), ac.isSelectedTakeoffRunwayReverse())) {
+                takeoffRwy = sel.get();
+                reverse = ac.isSelectedTakeoffRunwayReverse();
+            }
+        }
+        if (takeoffRwy == null) {
+            Optional<RunwayRegistry.NearbyRunwayMatch> near = runwayRegistry.findTakeoffRunwayAt(ac.getLocation());
+            if (near.isPresent()) {
+                takeoffRwy = near.get().runway();
+                reverse = near.get().reverse();
+            }
+        }
+
+        if (takeoffRwy != null) {
+            float rwyYaw = takeoffRwy.getHeadingYaw(reverse);
+            ac.setYaw(rwyYaw);
+            ac.initRunwayOrigin(takeoffRwy.getEntryX(reverse), surf.surfaceY(), takeoffRwy.getEntryZ(reverse), rwyYaw);
+            ac.setTakeoffRunwayName(takeoffRwy.getName());
+            ac.setAutoTakeoffActive(ac.isAutopilotEnabled() || ac.isAutopilotTargetSet());
+        } else {
+            ac.initRunwayOrigin(ac.getX(), surf.surfaceY(), ac.getZ(), ac.getYaw());
+            ac.setTakeoffRunwayName(null);
+            ac.setAutoTakeoffActive(false);
+        }
+
+        ac.setPosition(ac.getX(), surf.surfaceY(), ac.getZ());
+        ac.setPitch(0f);
+        ac.setRoll(0f);
+        ac.setCurrentSpeedBps(config.getTakeoffInitialSpeedBps());
+        ac.setThrottlePercent(100.0);
+        ac.setAirbrakeActive(false);
+        ac.setApproachMode(false);
+        ac.setLandingGearDeployed(true);
+        ac.setPhase(FlightPhase.TAKEOFF_ROLL, currentTick);
+
+        String rwyDesc = takeoffRwy != null
+                ? (" on Runway " + takeoffRwy.getName() + " (" + takeoffRwy.getDesignation(reverse) + ")")
+                : "";
+        broadcastOccupants(ac, Component.text("[Takeoff] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                .append(Component.text("Boeing 787 " + ac.getCallsign() + " spooling GEnx engines for takeoff" + rwyDesc
+                        + " (~" + (int) config.getTakeoffMinRunwayDistance() + "m roll)!", NamedTextColor.WHITE)));
+        if (config.isSoundsEnabled()) {
+            playOccupantsSound(ac, Sound.ENTITY_ENDER_DRAGON_GROWL, 0.5f, 1.5f);
+        }
+    }
+
+    public void startLandingApproach(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.RED)
+                    .append(Component.text("You must be inside a Boeing 787 cockpit!", NamedTextColor.RED)));
+            return;
+        }
+        if (ac.getPhase() != FlightPhase.AIRBORNE) {
+            pilot.sendMessage(Component.text("[Landing] ", NamedTextColor.YELLOW)
+                    .append(Component.text("Landing approach can only be engaged while airborne.", NamedTextColor.YELLOW)));
+            return;
+        }
+        ac.setApproachMode(true);
+        ac.setLandingGearDeployed(true);
+        ac.setThrottlePercent(Math.min(ac.getThrottlePercent(), 35.0));
+        if (!ac.isAutopilotEnabled()) {
+            ac.setAirbrakeActive(true);
+        }
+        broadcastOccupants(ac, Component.text("[Approach] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text("Landing gear DOWN & approach flaps deployed! Line up with a ~"
+                        + (int) plugin.getPluginConfig().getLandingTargetRolloutDistance() + "m flat runway.", NamedTextColor.YELLOW)));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            playOccupantsSound(ac, Sound.BLOCK_PISTON_EXTEND, 0.8f, 0.8f);
+        }
+    }
+
+    public void abortFlightOperation(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.RED)
+                    .append(Component.text("You must be inside a Boeing 787 cockpit!", NamedTextColor.RED)));
+            return;
+        }
+        if (ac.getPhase() == FlightPhase.TAKEOFF_ROLL || ac.getPhase() == FlightPhase.TAXIING) {
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Abort] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Ground roll aborted — brakes applied, aircraft parked.", NamedTextColor.YELLOW)));
+        } else if (ac.getPhase() == FlightPhase.AIRBORNE) {
+            ac.setAutopilotEnabled(false);
+            ac.setAutolandFinalActive(false);
+            ac.setAutoTakeoffActive(false);
+            ac.setThrottlePercent(20.0);
+            ac.setAirbrakeActive(true);
+            pilot.sendMessage(Component.text("[Abort] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Autopilot disengaged, throttle cut to 20%, airbrakes deployed.", NamedTextColor.YELLOW)));
+        } else {
+            ac.setAutopilotEnabled(false);
+            pilot.sendMessage(Component.text("[Abort] ", NamedTextColor.GRAY)
+                    .append(Component.text("Autopilot disengaged.", NamedTextColor.GRAY)));
+        }
+    }
+
+    public void recordShiftBrake(Boeing787Aircraft ac) {
+        if (ac != null) {
+            ac.markShiftBrake(currentTick);
+        }
+    }
+
+    public void adjustThrottle(Player pilot, double deltaPercent) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        ac.setThrottlePercent(ac.getThrottlePercent() + deltaPercent);
+        pilot.sendActionBar(Component.text(String.format("[Throttle] %.0f%%", ac.getThrottlePercent()),
+                NamedTextColor.YELLOW, TextDecoration.BOLD));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            pilot.playSound(pilot.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, deltaPercent > 0 ? 1.3f : 0.9f);
+        }
+    }
+
+    public void setThrottle(Player pilot, double percent) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        ac.setThrottlePercent(percent);
+    }
+
+    public void adjustManualPitch(Player pilot, float deltaMcPitch) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        if (ac.getPhase() != FlightPhase.AIRBORNE) {
+            pilot.sendActionBar(Component.text("[Pitch] Aircraft must be airborne to adjust pitch.", NamedTextColor.GRAY));
+            return;
+        }
+        if (ac.isAutopilotEnabled()) {
+            ac.setAutopilotEnabled(false);
+            pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.YELLOW)
+                    .append(Component.text("Manual pitch input disengaged Autopilot.", NamedTextColor.YELLOW)));
+        }
+        float next = Math.max(-35.0f, Math.min(35.0f, ac.getPitch() + deltaMcPitch));
+        ac.setPitch(next);
+        pilot.sendActionBar(Component.text(String.format("[Pitch] %+.0f° (%s)",
+                FlightMath.toAviationPitchDeg(next), next < 0 ? "NOSE UP" : (next > 0 ? "NOSE DOWN" : "LEVEL")),
+                NamedTextColor.AQUA, TextDecoration.BOLD));
+    }
+
+    public void toggleAirbrakes(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        ac.setAirbrakeActive(!ac.isAirbrakeActive());
+        pilot.sendActionBar(Component.text("[Brakes] " + (ac.isAirbrakeActive() ? "ENGAGED" : "RELEASED"),
+                ac.isAirbrakeActive() ? NamedTextColor.GOLD : NamedTextColor.GREEN, TextDecoration.BOLD));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            pilot.playSound(pilot.getLocation(), Sound.BLOCK_LEVER_CLICK, 0.7f, ac.isAirbrakeActive() ? 0.8f : 1.2f);
+        }
+    }
+
+    public void setAutopilotDestinationXyz(Player pilot, double x, double y, double z, boolean enableNow) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        ac.setAutopilotTarget(x, y, z);
+        ac.setDestinationRunway(null, false);
+        ac.setAutolandFinalActive(false);
+        if (enableNow) {
+            ac.setAutopilotEnabled(true);
+        }
+        pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text(String.format("Destination set to (%.0f, %.0f, %.0f) | AP: %s",
+                        x, y, z, ac.isAutopilotEnabled() ? "ON" : "STANDBY"), NamedTextColor.WHITE)));
+    }
+
+    public void selectTakeoffRunway(Player pilot, SavedRunway rwy, boolean reverse) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null || rwy == null) return;
+        ac.setSelectedTakeoffRunway(rwy.getName(), reverse);
+        pilot.sendMessage(Component.text("[Flight Plan] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                .append(Component.text("Takeoff runway set to " + rwy.getName()
+                        + " (RWY " + rwy.getDesignation(reverse) + (reverse ? " / Reverse" : " / Normal") + ").", NamedTextColor.WHITE)));
+    }
+
+    public void selectLandingRunway(Player pilot, SavedRunway rwy, boolean reverse, boolean enableAp) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null || rwy == null) return;
+        ac.setDestinationRunway(rwy.getName(), reverse);
+        ac.setAutopilotTarget(rwy.getEntryX(reverse), rwy.getEntryY(reverse), rwy.getEntryZ(reverse));
+        ac.setAutolandFinalActive(false);
+        if (enableAp) {
+            ac.setAutopilotEnabled(true);
+        }
+        pilot.sendMessage(Component.text("[Flight Plan] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("Landing runway set to " + rwy.getName()
+                        + " (RWY " + rwy.getDesignation(reverse) + (reverse ? " / Reverse" : " / Normal")
+                        + ") | AP: " + (ac.isAutopilotEnabled() ? "ON" : "STANDBY"), NamedTextColor.WHITE)));
+    }
+
+    public void toggleAutopilot(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) return;
+        if (!ac.isAutopilotEnabled()) {
+            if (!ac.isAutopilotTargetSet()) {
+                pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text("Set a destination XYZ or Landing Runway first!", NamedTextColor.RED)));
+                return;
+            }
+            ac.setAutopilotEnabled(true);
+            pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Autopilot ENGAGED (Cruise ~Y" + (int) plugin.getPluginConfig().getAutopilotCruiseAltitudeY() + ").", NamedTextColor.GREEN)));
+        } else {
+            ac.setAutopilotEnabled(false);
+            ac.setAutolandFinalActive(false);
+            pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Autopilot DISENGAGED — manual control.", NamedTextColor.YELLOW)));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Main 20Hz Physics Simulation Tick (No Player Elytra Needed!)
+    // -------------------------------------------------------------------------
+
+    private void tickAll() {
+        currentTick++;
+        AircraftsConfig config = plugin.getPluginConfig();
+        List<Boeing787Aircraft> snapshot = new ArrayList<>(aircraftById.values());
+
+        for (Boeing787Aircraft ac : snapshot) {
+            if (!ac.isValid()) {
+                aircraftById.remove(ac.getAircraftId());
+                continue;
+            }
+
+            if (ac.isOccupied()) {
+                ac.setLastOccupiedTick(currentTick);
+            } else if (config.getIdleDespawnMinutes() > 0 && ac.getPhase() == FlightPhase.PARKED) {
+                long idleTicks = currentTick - ac.getLastOccupiedTick();
+                if (idleTicks >= config.getIdleDespawnMinutes() * 60L * 20L) {
+                    removeAircraft(ac, null);
+                    continue;
+                }
+            }
+
+            String runwayWarning = null;
+            RunwayAnalyzer.GpwsThreat gpwsThreat = RunwayAnalyzer.GpwsThreat.CLEAR;
+
+            switch (ac.getPhase()) {
+                case PARKED -> tickParked(ac, config);
+                case TAKEOFF_ROLL -> runwayWarning = tickTakeoffRoll(ac, config);
+                case ROTATING -> tickRotating(ac, config);
+                case AIRBORNE -> gpwsThreat = tickAirborne(ac, config);
+                case LANDING_ROLL -> runwayWarning = tickLandingRoll(ac, config);
+                case TAXIING -> tickTaxiing(ac, config);
+            }
+
+            // Always sync the 3D Boeing 787 body, pilot seat, 10 passenger seats & hitboxes
+            ac.syncEntities(config);
+
+            // Jet engine contrails & thrust particles
+            if (config.isParticlesEnabled() && ac.getPhase() != FlightPhase.PARKED) {
+                spawnEngineEffects(ac, config);
+            }
+
+            // 3D holographic navigation route circles every 4 ticks (5Hz)
+            if (ac.isOccupied() && currentTick % 4L == 0L
+                    && (ac.isAutopilotTargetSet() || ac.isTaxiTargetSet())) {
+                SavedRunway destRwy = ac.getDestinationRunwayName() != null
+                        ? runwayRegistry.getRunway(ac.getDestinationRunwayName()).orElse(null)
+                        : null;
+                RouteNavigationRenderer.renderForAircraft(ac, destRwy, config);
+            }
+
+            // Cockpit & Cabin HUD every 2 ticks (10Hz)
+            if (ac.isOccupied() && (currentTick - ac.getLastHudTick() >= 2L)) {
+                ac.setLastHudTick(currentTick);
+                AircraftHud.sendCockpitTelemetry(ac, config, runwayWarning, gpwsThreat);
+            }
+        }
+    }
+
+    private void tickParked(Boeing787Aircraft ac, AircraftsConfig config) {
+        ac.setCurrentSpeedBps(0.0);
+        ac.setVelocityBpt(new Vector(0, 0, 0));
+        ac.setPitch(0f);
+        ac.setRoll(0f);
+        ac.setLandingGearDeployed(true);
+
+        // On ground: W = taxi forward, S = pushback/reverse backward, A/D = nose-wheel steer!
+        Player pilot = ac.getPilot();
+        if (pilot != null) {
+            Input in = pilot.getCurrentInput();
+            if (in.isLeft()) {
+                ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() - 2.5f));
+            } else if (in.isRight()) {
+                ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + 2.5f));
+            }
+
+            double moveSign = 0.0;
+            if (in.isForward() && !in.isBackward()) {
+                moveSign = 1.0;
+            } else if (in.isBackward() && !in.isForward()) {
+                moveSign = -1.0;
+            }
+
+            if (moveSign != 0.0) {
+                double taxiSpeed = moveSign > 0.0
+                        ? Math.max(6.0, config.getLandingTaxiSpeedBps())
+                        : Math.max(4.0, config.getLandingTaxiSpeedBps() * 0.65);
+                double stepBpt = taxiSpeed / FlightMath.TICKS_PER_SECOND;
+                Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw()).multiply(moveSign);
+                float checkYaw = moveSign > 0.0 ? ac.getYaw() : FlightMath.wrapDegrees(ac.getYaw() + 180.0f);
+
+                double nx = ac.getX() + dir.getX() * stepBpt;
+                double nz = ac.getZ() + dir.getZ() * stepBpt;
+                Location nextLoc = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
+                RunwayAnalyzer.SurfaceCheck sc = RunwayAnalyzer.checkSurfaceUnder(nextLoc, config);
+                if (sc.validRunwaySurface() && !RunwayAnalyzer.hasImmediateObstacleAhead(nextLoc, checkYaw)) {
+                    ac.setPosition(nx, sc.surfaceY(), nz);
+                    ac.setVelocityBpt(dir.multiply(stepBpt));
+                    ac.setCurrentSpeedBps(taxiSpeed);
+                }
+            }
+        }
+    }
+
+    private String tickTakeoffRoll(Boeing787Aircraft ac, AircraftsConfig config) {
+        Player pilot = ac.getPilot();
+        Input in = pilot != null ? pilot.getCurrentInput() : null;
+
+        // Fuel consumption during takeoff roll
+        if (!burnFuelTick(ac, config, config.getFuelBoostBurnMultiplier())) {
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Fuel exhausted! Takeoff roll aborted.", NamedTextColor.RED)));
+            return null;
+        }
+
+        // Steering: Auto-Takeoff tracks centerline automatically; manual uses A/D
+        if (ac.isAutoTakeoffActive()) {
+            float steerYaw = FlightMath.computeCenterlineSteerYaw(
+                    ac.getRunwayStartX(), ac.getRunwayStartZ(), ac.getRunwayHeadingYaw(),
+                    ac.getX(), ac.getZ());
+            ac.setYaw(steerYaw);
+        } else if (in != null) {
+            if (in.isLeft()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() - 1.6f));
+            if (in.isRight()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + 1.6f));
+        }
+
+        boolean braking = ac.isAirbrakeActive() || ac.getThrottlePercent() <= 10.0;
+        boolean accelerating = !braking && (ac.isAutoTakeoffActive() || ac.getThrottlePercent() >= 50.0);
+
+        double nextSpeed = FlightMath.updateTakeoffSpeed(
+                ac.getCurrentSpeedBps(), accelerating, braking,
+                config.getTakeoffAccelBps2(), config.getTakeoffCoastDecelBps2(),
+                config.getTakeoffLiftoffSpeedBps(), FlightMath.TICK_DT);
+        ac.setCurrentSpeedBps(nextSpeed);
+
+        Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw());
+        double stepBpt = nextSpeed / FlightMath.TICKS_PER_SECOND;
+        double nx = ac.getX() + dir.getX() * stepBpt;
+        double nz = ac.getZ() + dir.getZ() * stepBpt;
+        Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
+
+        // Wall / building impact check during high-speed takeoff roll
+        if (RunwayAnalyzer.hasImmediateObstacleAhead(probe, ac.getYaw())) {
+            if (nextSpeed >= config.getFuelWallCrashMinSpeedBps()) {
+                triggerCrashExplosion(ac, config, "Runway Obstacle / Building Impact", nextSpeed);
+                return null;
+            }
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Takeoff] ", NamedTextColor.RED)
+                    .append(Component.text("Obstacle ahead — takeoff roll stopped.", NamedTextColor.RED)));
+            return null;
+        }
+
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(probe, config);
+        if (!surf.validRunwaySurface() || !FlightMath.isFlatElevation(ac.getRunwayStartY(), surf.surfaceY(), config.getTakeoffFlatnessToleranceY())) {
+            if (nextSpeed >= config.getLandingOverrunCrashSpeedBps()) {
+                triggerCrashExplosion(ac, config, "Runway Excursion / Rough Terrain", nextSpeed);
+                return null;
+            }
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Takeoff] ", NamedTextColor.RED)
+                    .append(Component.text("Left flat runway surface — takeoff aborted.", NamedTextColor.RED)));
+            return null;
+        }
+
+        // Heading & centerline drift check
+        if (!FlightMath.isHeadingAligned(ac.getRunwayHeadingYaw(), ac.getYaw(), config.getTakeoffMaxHeadingDevDeg())
+                || FlightMath.lateralCenterlineDrift(ac.getRunwayStartX(), ac.getRunwayStartZ(), ac.getRunwayHeadingYaw(), nx, nz)
+                > config.getTakeoffMaxCenterlineDrift()) {
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Takeoff] ", NamedTextColor.RED)
+                    .append(Component.text("Veered off runway centerline — takeoff aborted!", NamedTextColor.RED)));
+            return null;
+        }
+
+        ac.setPosition(nx, surf.surfaceY(), nz);
+        ac.setVelocityBpt(dir.clone().multiply(stepBpt));
+
+        double dist = Math.max(ac.getRunwayDistanceTraveled() + stepBpt,
+                FlightMath.alongTrackDistance(ac.getRunwayStartX(), ac.getRunwayStartZ(), ac.getRunwayHeadingYaw(), nx, nz));
+        ac.setRunwayDistanceTraveled(dist);
+
+        // Rotate automatically once liftoff speed VR AND ~1500m runway distance are reached!
+        if (FlightMath.isTakeoffReady(nextSpeed, config.getTakeoffLiftoffSpeedBps(), dist, config.getTakeoffMinRunwayDistance())) {
+            ac.setPhase(FlightPhase.ROTATING, currentTick);
+            broadcastOccupants(ac, Component.text("[V1 / ROTATE] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Liftoff! Boeing 787 " + ac.getCallsign() + " rotating off the runway!", NamedTextColor.AQUA)));
+            if (config.isSoundsEnabled()) {
+                playOccupantsSound(ac, Sound.ENTITY_FIREWORK_ROCKET_LAUNCH, 1.0f, 0.75f);
+            }
+            return null;
+        }
+
+        RunwayAnalyzer.AheadScanResult scan = RunwayAnalyzer.scanRunwayAhead(
+                probe, ac.getYaw(), ac.getRunwayStartY(),
+                config.getTakeoffFlatnessToleranceY(), config.getTakeoffLookaheadScanBlocks(), config);
+        return scan.clear() ? null : scan.warning();
+    }
+
+    private void tickRotating(Boeing787Aircraft ac, AircraftsConfig config) {
+        // Smoothly pitch nose up over ~1.5 seconds (30 ticks) into climb
+        float targetMcPitch = (float) (-config.getTakeoffLiftoffClimbPitchDeg());
+        float nextPitch = ac.getPitch() + (targetMcPitch - ac.getPitch()) * 0.14f;
+        ac.setPitch(nextPitch);
+
+        double speedBpt = Math.max(config.getTakeoffLiftoffSpeedBps(), ac.getCurrentSpeedBps()) / FlightMath.TICKS_PER_SECOND;
+        double yawRad = Math.toRadians(ac.getYaw());
+        double pitchRad = Math.toRadians(nextPitch);
+        Vector vel = new Vector(
+                -Math.sin(yawRad) * Math.cos(pitchRad) * speedBpt,
+                -Math.sin(pitchRad) * speedBpt,
+                Math.cos(yawRad) * Math.cos(pitchRad) * speedBpt
+        );
+
+        ac.setPreviousVelocityBpt(ac.getVelocityBpt());
+        ac.setVelocityBpt(vel);
+        ac.setPosition(ac.getX() + vel.getX(), ac.getY() + vel.getY(), ac.getZ() + vel.getZ());
+        ac.setCurrentSpeedBps(vel.length() * FlightMath.TICKS_PER_SECOND);
+
+        if (currentTick - ac.getPhaseStartTick() >= 30L) {
+            ac.setPhase(FlightPhase.AIRBORNE, currentTick);
+            ac.setLandingGearDeployed(false); // Retract landing gear on positive climb!
+            ac.setAutoTakeoffActive(false);
+            if (ac.isAutopilotTargetSet() && ac.isAutopilotEnabled()) {
+                broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                        .append(Component.text("Gear UP — climbing to cruise altitude Y"
+                                + (int) config.getAutopilotCruiseAltitudeY() + "!", NamedTextColor.WHITE)));
+            }
+        }
+    }
+
+    private RunwayAnalyzer.GpwsThreat tickAirborne(Boeing787Aircraft ac, AircraftsConfig config) {
+        Player pilot = ac.getPilot();
+        Input in = pilot != null ? pilot.getCurrentInput() : null;
+
+        // Fuel consumption
+        boolean hasFuel = burnFuelTick(ac, config, ac.getThrottlePercent() > 80.0 ? config.getFuelBoostBurnMultiplier() : 1.0);
+        if (!hasFuel && ac.getThrottlePercent() > 0.0) {
+            ac.setThrottlePercent(0.0);
+            broadcastOccupants(ac, Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("OUT OF FUEL! Engines flamed out — glide to a flat runway!", NamedTextColor.RED)));
+        }
+
+        float prevYaw = ac.getYaw();
+        Vector nextVel;
+
+        if (ac.isAutopilotEnabled() && ac.isAutopilotTargetSet()) {
+            nextVel = stepAutopilotAirborne(ac, config);
+        } else {
+            nextVel = stepManualAirborne(ac, config, in, hasFuel);
+        }
+
+        // Smooth banking roll into turns!
+        double yawDeltaDeg = FlightMath.normalizeAngleDelta(prevYaw, ac.getYaw());
+        float targetRoll = (float) Math.max(-config.getMaxBankRollDeg(),
+                Math.min(config.getMaxBankRollDeg(), yawDeltaDeg * 10.0));
+        ac.setRoll(ac.getRoll() + (targetRoll - ac.getRoll()) * 0.16f);
+
+        ac.setPreviousVelocityBpt(ac.getVelocityBpt());
+        ac.setVelocityBpt(nextVel);
+        ac.setCurrentSpeedBps(nextVel.length() * FlightMath.TICKS_PER_SECOND);
+
+        // Next 3D position
+        double nx = ac.getX() + nextVel.getX();
+        double ny = ac.getY() + nextVel.getY();
+        double nz = ac.getZ() + nextVel.getZ();
+        Location nextLoc = new Location(ac.getWorld(), nx, ny, nz, ac.getYaw(), ac.getPitch());
+
+        // 1. Building / Wall collision check
+        double horizSpeedBps = Math.hypot(nextVel.getX(), nextVel.getZ()) * FlightMath.TICKS_PER_SECOND;
+        if (horizSpeedBps >= config.getFuelWallCrashMinSpeedBps()
+                && RunwayAnalyzer.hasAirborneWallCollision(ac.getLocation(), nextVel)) {
+            triggerCrashExplosion(ac, config, "Building / Wall Collision", ac.getCurrentSpeedBps());
+            return RunwayAnalyzer.GpwsThreat.CLEAR;
+        }
+
+        // 2. Ground / Water / Touchdown check
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(nextLoc, config);
+        double agl = RunwayAnalyzer.heightAboveGround(nextLoc, 4.0);
+        if (ny <= surf.surfaceY() + 0.15 && agl <= 0.35) {
+            double descentBps = Math.max(0.0, -nextVel.getY() * FlightMath.TICKS_PER_SECOND);
+            // Check water / lava / hard crash vs safe runway touchdown
+            if (!surf.validRunwaySurface() || descentBps > config.getLandingMaxSafeDescentBps()) {
+                triggerCrashExplosion(ac, config,
+                        !surf.validRunwaySurface() ? ("Impact on " + surf.failureReason()) : "Hard Crash Landing",
+                        Math.max(ac.getCurrentSpeedBps(), descentBps * 2.0));
+                return RunwayAnalyzer.GpwsThreat.CLEAR;
+            }
+
+            // Safe runway touchdown -> enter ~1750m Landing Rollout!
+            beginLandingRollout(ac, config, surf.surfaceY(), horizSpeedBps);
+            return RunwayAnalyzer.GpwsThreat.CLEAR;
+        }
+
+        // Deploy landing gear automatically when low & in approach
+        if (ac.isApproachMode() || ac.isAutolandFinalActive()) {
+            ac.setLandingGearDeployed(true);
+        } else if (agl > 25.0) {
+            ac.setLandingGearDeployed(false);
+        }
+
+        // Apply position update
+        ac.setPosition(nx, ny, nz);
+
+        // 3. GPWS Terrain / Water / Lava Pull-Up Scan
+        if (config.isGpwsEnabled() && ac.getCurrentSpeedBps() >= config.getGpwsMinAlertSpeedBps()) {
+            boolean safeLandingDir = ac.isAutolandFlaring()
+                    || ac.isAutolandFinalActive()
+                    || (ac.isApproachMode() && ac.getPitch() > -10f && ac.getPitch() < 16f)
+                    || RunwayAnalyzer.isSafeLandingDescent(
+                            nextLoc, nextVel, ac.getPitch(), config.getLandingMaxSafeDescentBps(), config);
+            Vector lookDir = directionFromYawPitch(ac.getYaw(), ac.getPitch());
+            RunwayAnalyzer.GpwsThreat threat = RunwayAnalyzer.checkGpwsThreat(
+                    nextLoc, nextVel, lookDir,
+                    config.getGpwsForwardLookaheadSeconds(),
+                    config.getGpwsLowAltitudeBlocks(),
+                    config.getGpwsLavaWarningExtraBlocks(),
+                    safeLandingDir
+            );
+            ac.setLastGpwsHazard(threat.hazard());
+            if (threat.isDanger()) {
+                AircraftHud.triggerGpwsAlert(ac, config, threat, currentTick);
+            }
+            return threat;
+        }
+        return RunwayAnalyzer.GpwsThreat.CLEAR;
+    }
+
+    private Vector stepManualAirborne(Boeing787Aircraft ac, AircraftsConfig config, Input in, boolean hasFuel) {
+        if (in != null) {
+            double yawStep = config.getManualYawRateDegPerSec() * FlightMath.TICK_DT;
+            if (in.isLeft()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() - (float) yawStep));
+            if (in.isRight()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + (float) yawStep));
+
+            // W = Point Nose UP (climb), S = Point Nose DOWN (descend); throttle uses hotbar icons!
+            float pitchStep = (float) (config.getManualPitchRateDegPerSec() * FlightMath.TICK_DT);
+            if (in.isForward()) {
+                ac.setPitch(Math.max(-35.0f, ac.getPitch() - pitchStep));
+            } else if (in.isBackward()) {
+                ac.setPitch(Math.min(35.0f, ac.getPitch() + pitchStep));
+            }
+        }
+
+        // Deploy airbrakes smoothly while holding Shift in manual flight
+        boolean shiftAirbrake = (in != null && in.isSneak()) || ac.isShiftBrakeHeld(currentTick);
+        if (!ac.isAutopilotEnabled()) {
+            ac.setAirbrakeActive(shiftAirbrake);
+        }
+
+        // Gentle pitch self-stabilization when approach mode or level flight
+        double yawRad = Math.toRadians(ac.getYaw());
+        double pitchRad = Math.toRadians(ac.getPitch());
+        Vector forward = new Vector(
+                -Math.sin(yawRad) * Math.cos(pitchRad),
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * Math.cos(pitchRad)
+        ).normalize();
+
+        double curSpeedBps = Math.max(6.0, ac.getCurrentSpeedBps());
+        double throttleFrac = hasFuel ? (ac.getThrottlePercent() / 100.0) : 0.0;
+        double targetSpeedBps = ac.isApproachMode()
+                ? config.getFlightApproachTargetSpeedBps()
+                : (config.getFlightStallSpeedBps() * 0.9
+                + (config.getFlightMaxSpeedBps() - config.getFlightStallSpeedBps() * 0.9) * throttleFrac);
+
+        // Gravity / climb energy exchange
+        double aviationPitchDeg = FlightMath.toAviationPitchDeg(ac.getPitch());
+        double gravityAccelBps2 = -Math.sin(Math.toRadians(aviationPitchDeg)) * 6.5;
+        double engineAccelBps2 = (targetSpeedBps - curSpeedBps) * (hasFuel ? 0.55 : 0.15);
+        double brakeDecelBps2 = ac.isAirbrakeActive() ? config.getFlightAirbrakeDecelBps2() : 0.0;
+
+        double nextSpeedBps = curSpeedBps + (engineAccelBps2 + gravityAccelBps2 - brakeDecelBps2) * FlightMath.TICK_DT;
+        nextSpeedBps = Math.max(4.0, Math.min(config.getFlightOverspeedBps() * 1.15, nextSpeedBps));
+
+        Vector baseVel = forward.multiply(nextSpeedBps / FlightMath.TICKS_PER_SECOND);
+        FlightMath.AirbornePhysicsResult phys = FlightMath.computeAirbornePhysics(
+                baseVel, ac.getPreviousVelocityBpt(), forward, ac.getPitch(),
+                ac.getThrottlePercent(), false, ac.isAirbrakeActive(), ac.isApproachMode(),
+                config.getFlightStallSpeedBps(), config.getFlightHighPitchClimbDeg(),
+                config.getFlightCruiseSpeedBps(), config.getFlightOverspeedBps(),
+                config.getFlightTurnInertia(), config.getFlightLevelLiftAssist(),
+                config.getFlightAirbrakeDecelBps2(), config.getFlightApproachTargetSpeedBps()
+        );
+        ac.setStallWarning(phys.stallWarning());
+        ac.setOverspeedWarning(phys.overspeedWarning());
+        return phys.adjustedVelocity();
+    }
+
+    private Vector stepAutopilotAirborne(Boeing787Aircraft ac, AircraftsConfig config) {
+        // Check if heading for a saved Landing Runway -> Straight-In Terrain-Checked ILS Autoland!
+        SavedRunway destRwy = ac.getDestinationRunwayName() != null
+                ? runwayRegistry.getRunway(ac.getDestinationRunwayName()).orElse(null)
+                : null;
+
+        if (destRwy != null && destRwy.isComplete()) {
+            boolean rev = ac.isDestinationRunwayReverse();
+            double entryX = destRwy.getEntryX(rev);
+            double entryY = destRwy.getEntryY(rev);
+            double entryZ = destRwy.getEntryZ(rev);
+            float rwyYaw = destRwy.getHeadingYaw(rev);
+
+            if (!ac.isAutolandFinalActive()) {
+                Vector faf = FlightMath.computeApproachFix(entryX, entryY, entryZ, rwyYaw,
+                        STRAIGHT_IN_FAF_DISTANCE, STRAIGHT_IN_FAF_HEIGHT);
+                FlightMath.AutopilotStepResult step = FlightMath.computeAutopilotStep(
+                        ac.getX(), ac.getY(), ac.getZ(), ac.getYaw(), ac.getPitch(), ac.getVelocityBpt(),
+                        faf.getX(), faf.getY(), faf.getZ(),
+                        config.getAutopilotCruiseSpeedBps(), config.getAutopilotCruiseAltitudeY(),
+                        config.getAutopilotDescentStartDistance(), config.getAutopilotTurnRateDegPerSec(),
+                        config.getAutopilotMaxClimbPitchDeg(), config.getAutopilotMaxDescentPitchDeg(),
+                        Math.max(40.0, config.getAutopilotArrivalRadius())
+                );
+                ac.setYaw(step.newYaw());
+                ac.setPitch(step.newPitch());
+                ac.setAutopilotCommandedAltitudeY(step.targetAltitudeY());
+                ac.setAutopilotDescending(step.descending());
+                ac.setThrottlePercent(step.descending() ? 55.0 : 85.0);
+
+                if (step.arrived()) {
+                    ac.setAutolandFinalActive(true);
+                    ac.setApproachMode(true);
+                    ac.setLandingGearDeployed(true);
+                    broadcastOccupants(ac, Component.text("[ILS Autoland] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .append(Component.text("Established on 1400m straight-in final for Runway "
+                                    + destRwy.getName() + " (RWY " + destRwy.getDesignation(rev) + ") — Gear DOWN!", NamedTextColor.GREEN)));
+                }
+                return step.velocity();
+            }
+
+            // Straight-In ILS Final + Clear-Land Terrain Clearance + Butter Flare
+            RunwayAnalyzer.ApproachTerrainScan tScan = RunwayAnalyzer.scanForwardApproachTerrain(
+                    ac.getLocation(), rwyYaw, 240.0, entryY);
+            FlightMath.AutolandStepResult ils = FlightMath.computeAutolandFinalStep(
+                    ac.getX(), ac.getY(), ac.getZ(), ac.getYaw(), ac.getPitch(), ac.getVelocityBpt(),
+                    entryX, entryY, entryZ, rwyYaw, destRwy.getLength(),
+                    config.getFlightApproachTargetSpeedBps(), config.getAutopilotTurnRateDegPerSec(),
+                    tScan.maxObstacleY()
+            );
+
+            ac.setYaw(ils.newYaw());
+            ac.setPitch(ils.newPitch());
+            ac.setAutopilotCommandedAltitudeY(ils.commandedAltitudeY());
+            ac.setAutolandTerrainHold(ils.terrainClearanceHold());
+            ac.setAutolandFlaring(ils.flaring());
+            ac.setThrottlePercent(ils.flaring() ? 15.0 : 40.0);
+
+            if (ils.missedApproach()) {
+                ac.setAutolandFinalActive(false);
+                ac.setAutolandFlaring(false);
+                broadcastOccupants(ac, Component.text("[Go-Around] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        .append(Component.text("Too high over runway — climbing straight back to 1400m approach fix!", NamedTextColor.YELLOW)));
+                return ils.velocity();
+            }
+
+            if (ils.readyForTouchdown()) {
+                beginLandingRollout(ac, config, entryY, config.getFlightApproachTargetSpeedBps());
+            }
+            return ils.velocity();
+        }
+
+        // Standard XYZ Waypoint Autopilot (~Y=500 cruise + smooth Top-of-Descent)
+        FlightMath.AutopilotStepResult step = FlightMath.computeAutopilotStep(
+                ac.getX(), ac.getY(), ac.getZ(), ac.getYaw(), ac.getPitch(), ac.getVelocityBpt(),
+                ac.getAutopilotTargetX(), ac.getAutopilotTargetY(), ac.getAutopilotTargetZ(),
+                config.getAutopilotCruiseSpeedBps(), config.getAutopilotCruiseAltitudeY(),
+                config.getAutopilotDescentStartDistance(), config.getAutopilotTurnRateDegPerSec(),
+                config.getAutopilotMaxClimbPitchDeg(), config.getAutopilotMaxDescentPitchDeg(),
+                config.getAutopilotArrivalRadius()
+        );
+        ac.setYaw(step.newYaw());
+        ac.setPitch(step.newPitch());
+        ac.setAutopilotCommandedAltitudeY(step.targetAltitudeY());
+        ac.setAutopilotDescending(step.descending());
+        ac.setThrottlePercent(step.descending() ? 55.0 : 85.0);
+
+        if (step.arrived()) {
+            ac.setAutopilotEnabled(false);
+            if (config.isAutopilotEngageApproachOnArrival()) {
+                ac.setApproachMode(true);
+                ac.setLandingGearDeployed(true);
+            }
+            broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Arrived at destination! Landing gear DOWN — manual control active.", NamedTextColor.AQUA)));
+        }
+        return step.velocity();
+    }
+
+    private void beginLandingRollout(Boeing787Aircraft ac, AircraftsConfig config, double surfaceY, double touchdownSpeedBps) {
+        double effSpeed = Math.max(config.getLandingMinRolloutSpeedBps(), touchdownSpeedBps);
+        double brakeDecel = FlightMath.computeLandingBrakeDecel(
+                effSpeed, config.getLandingReferenceTouchdownSpeedBps(),
+                config.getLandingStopSpeedBps(), config.getLandingTargetRolloutDistance());
+        double coastDecel = brakeDecel * config.getLandingCoastDecelMultiplier();
+
+        ac.setPosition(ac.getX(), surfaceY, ac.getZ());
+        ac.setPitch(0f);
+        ac.setRoll(0f);
+        ac.setLandingGearDeployed(true);
+        ac.setTouchdownSpeedBps(effSpeed);
+        ac.setCurrentSpeedBps(effSpeed);
+        ac.setActiveLandingDecels(brakeDecel, coastDecel);
+        ac.initRunwayOrigin(ac.getX(), surfaceY, ac.getZ(), ac.getYaw());
+        ac.setAutolandRolloutActive(ac.isAutolandFinalActive() || ac.isAutopilotEnabled());
+        ac.setAutolandFinalActive(false);
+        ac.setAutolandFlaring(false);
+        ac.setApproachMode(false);
+        ac.setThrottlePercent(0.0);
+        ac.setAirbrakeActive(ac.isAutolandRolloutActive());
+        ac.setPhase(FlightPhase.LANDING_ROLL, currentTick);
+
+        broadcastOccupants(ac, Component.text("[Touchdown] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text(String.format("Boeing 787 %s touched down! %s (~%.0fm braking distance).",
+                        ac.getCallsign(),
+                        ac.isAutolandRolloutActive() ? "Autobrakes engaged" : "Hold SHIFT for wheel brakes",
+                        FlightMath.estimateStoppingDistance(effSpeed, config.getLandingStopSpeedBps(), brakeDecel)),
+                        NamedTextColor.YELLOW)));
+        if (config.isSoundsEnabled()) {
+            playOccupantsSound(ac, Sound.ENTITY_IRON_GOLEM_STEP, 1.0f, 0.7f);
+        }
+    }
+
+    private String tickLandingRoll(Boeing787Aircraft ac, AircraftsConfig config) {
+        Player pilot = ac.getPilot();
+        Input in = pilot != null ? pilot.getCurrentInput() : null;
+
+        if (ac.isAutolandRolloutActive()) {
+            float steerYaw = FlightMath.computeCenterlineSteerYaw(
+                    ac.getRunwayStartX(), ac.getRunwayStartZ(), ac.getRunwayHeadingYaw(), ac.getX(), ac.getZ());
+            ac.setYaw(steerYaw);
+        } else if (in != null) {
+            if (in.isLeft()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() - 1.5f));
+            if (in.isRight()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + 1.5f));
+        }
+
+        boolean shiftHeld = (in != null && in.isSneak()) || ac.isShiftBrakeHeld(currentTick);
+        boolean braking = ac.isAutolandRolloutActive() || shiftHeld;
+        ac.setAirbrakeActive(braking);
+        double nextSpeed = FlightMath.updateLandingRollSpeed(
+                ac.getCurrentSpeedBps(), braking,
+                ac.getActiveCoastDecelBps2(), ac.getActiveBrakeDecelBps2(), FlightMath.TICK_DT);
+        ac.setCurrentSpeedBps(nextSpeed);
+
+        if (nextSpeed <= config.getLandingStopSpeedBps()) {
+            finishLandingRollout(ac, config);
+            return null;
+        }
+
+        Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw());
+        double stepBpt = nextSpeed / FlightMath.TICKS_PER_SECOND;
+        double nx = ac.getX() + dir.getX() * stepBpt;
+        double nz = ac.getZ() + dir.getZ() * stepBpt;
+        Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
+
+        if (RunwayAnalyzer.hasImmediateObstacleAhead(probe, ac.getYaw())) {
+            if (nextSpeed >= config.getLandingOverrunCrashSpeedBps()) {
+                triggerCrashExplosion(ac, config, "Runway Overrun Wall Impact", nextSpeed);
+                return null;
+            }
+            finishLandingRollout(ac, config);
+            return null;
+        }
+
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(probe, config);
+        if (!surf.validRunwaySurface()
+                || !FlightMath.isFlatElevation(ac.getRunwayStartY(), surf.surfaceY(), config.getLandingFlatnessToleranceY())) {
+            if (nextSpeed >= config.getLandingOverrunCrashSpeedBps()) {
+                triggerCrashExplosion(ac, config, "Runway Overrun onto Rough Terrain", nextSpeed);
+                return null;
+            }
+            finishLandingRollout(ac, config);
+            return null;
+        }
+
+        ac.setPosition(nx, surf.surfaceY(), nz);
+        ac.setVelocityBpt(dir.clone().multiply(stepBpt));
+        ac.setRunwayDistanceTraveled(ac.getRunwayDistanceTraveled() + stepBpt);
+
+        RunwayAnalyzer.AheadScanResult scan = RunwayAnalyzer.scanRunwayAhead(
+                probe, ac.getYaw(), ac.getRunwayStartY(), config.getLandingFlatnessToleranceY(), 20, config);
+        return scan.clear() ? null : scan.warning();
+    }
+
+    private void finishLandingRollout(Boeing787Aircraft ac, AircraftsConfig config) {
+        // Post-landing auto-taxi to destination runway exit block!
+        if (config.isLandingAutoTaxiToRunwayBlock() && ac.getDestinationRunwayName() != null) {
+            Optional<SavedRunway> destOpt = runwayRegistry.getRunway(ac.getDestinationRunwayName());
+            if (destOpt.isPresent() && destOpt.get().isComplete()) {
+                SavedRunway rwy = destOpt.get();
+                boolean rev = ac.isDestinationRunwayReverse();
+                double tx = rwy.getExitX(rev);
+                double ty = rwy.getExitY(rev);
+                double tz = rwy.getExitZ(rev);
+                double dist = Math.hypot(tx - ac.getX(), tz - ac.getZ());
+                if (dist > 6.0 && dist < rwy.getLength() + 400.0) {
+                    ac.setTaxiTarget(tx, ty, tz, rwy.getName() + " End Block");
+                    ac.setPhase(FlightPhase.TAXIING, currentTick);
+                    ac.setAutopilotEnabled(false);
+                    ac.setAutolandRolloutActive(false);
+                    ac.setAirbrakeActive(false);
+                    broadcastOccupants(ac, Component.text("[Taxi] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                            .append(Component.text(String.format("Landing complete! Taxiing %.0fm to %s...",
+                                    dist, ac.getTaxiTargetLabel()), NamedTextColor.AQUA)));
+                    return;
+                }
+            }
+        }
+
+        ac.resetToParked(currentTick);
+        broadcastOccupants(ac, Component.text("[Landed] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                .append(Component.text("Boeing 787 " + ac.getCallsign() + " came to a safe stop! You may now disembark.", NamedTextColor.GREEN)));
+        if (config.isSoundsEnabled()) {
+            playOccupantsSound(ac, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+        }
+    }
+
+    private void tickTaxiing(Boeing787Aircraft ac, AircraftsConfig config) {
+        if (!ac.isTaxiTargetSet()) {
+            ac.resetToParked(currentTick);
+            return;
+        }
+        FlightMath.TaxiStepResult step = FlightMath.computeTaxiStep(
+                ac.getX(), ac.getZ(), ac.getYaw(),
+                ac.getTaxiTargetX(), ac.getTaxiTargetZ(),
+                config.getLandingTaxiSpeedBps(), 3.5
+        );
+        if (step.arrived()) {
+            String label = ac.getTaxiTargetLabel();
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Parked] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Arrived & parked at " + (label != null ? label : "destination runway block") + "!", NamedTextColor.GREEN)));
+            if (config.isSoundsEnabled()) {
+                playOccupantsSound(ac, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
+            }
+            return;
+        }
+
+        ac.setYaw(step.steerYaw());
+        ac.setCurrentSpeedBps(step.speedBps());
+        double nx = ac.getX() + step.horizontalVelocity().getX();
+        double nz = ac.getZ() + step.horizontalVelocity().getZ();
+        Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
+        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(probe, config);
+        if (surf.validRunwaySurface() && !RunwayAnalyzer.hasImmediateObstacleAhead(probe, ac.getYaw())) {
+            ac.setPosition(nx, surf.surfaceY(), nz);
+            ac.setVelocityBpt(step.horizontalVelocity());
+        } else {
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Taxi] ", NamedTextColor.YELLOW)
+                    .append(Component.text("Taxi stopped due to obstacle/terrain edge.", NamedTextColor.YELLOW)));
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Fuel Burn & Crash Explosions (Ground + Buildings/Walls)
+    // -------------------------------------------------------------------------
+
+    private boolean burnFuelTick(Boeing787Aircraft ac, AircraftsConfig config, double burnMultiplier) {
+        if (!config.isFuelEnabled()) return true;
+        if (ac.getFuelCount() <= 0) return false;
+        double throttleScale = Math.max(0.20, ac.getThrottlePercent() / 100.0);
+        ac.addFuelBurnAccumulatorSec(FlightMath.TICK_DT * throttleScale * burnMultiplier);
+        if (ac.getFuelBurnAccumulatorSec() >= config.getFuelConsumeIntervalSeconds()) {
+            ac.setFuelBurnAccumulatorSec(ac.getFuelBurnAccumulatorSec() - config.getFuelConsumeIntervalSeconds());
+            return ac.consumeOneFuel();
+        }
+        return true;
+    }
+
+    private void triggerCrashExplosion(Boeing787Aircraft ac, AircraftsConfig config, String reason, double impactSpeedBps) {
+        World world = ac.getWorld();
+        Location crashLoc = ac.getLocation();
+        int remainingFuel = ac.getFuelCount();
+
+        broadcastOccupants(ac, Component.text("[MAYDAY — CRASH] ", NamedTextColor.RED, TextDecoration.BOLD)
+                .append(Component.text(reason + String.format(" at %.0f %s! (Fuel onboard: %d)",
+                        FlightMath.convertSpeed(impactSpeedBps, config.getSpeedUnit()),
+                        FlightMath.unitLabel(config.getSpeedUnit()), remainingFuel), NamedTextColor.YELLOW)));
+
+        // Eject & restore pilot inventory safely before explosion damage
+        List<Player> occupants = ac.getAllOccupants();
+        for (Player occ : occupants) {
+            boolean wasPilot = ac.isPilot(occ);
+            ac.ejectPlayer(occ);
+            playerToAircraft.remove(occ.getUniqueId());
+            if (wasPilot) {
+                pilotInventoryManager.restoreInventory(occ);
+            }
+            double dmg = FlightMath.computeCrashDamage(impactSpeedBps, config.getLandingOverrunCrashSpeedBps() * 0.7, config.getLandingMaxCrashDamage());
+            if (dmg > 0.0 && !occ.isDead()) {
+                if (config.isLandingNonLethalCrashes()) {
+                    occ.damage(Math.min(dmg, Math.max(0.0, occ.getHealth() - 1.0)));
+                } else {
+                    occ.damage(dmg);
+                }
+            }
+        }
+
+        // Fuel-scaled explosion & fire patches
+        if (world != null && config.isFuelEnabled()) {
+            float power = remainingFuel > 0
+                    ? Math.min(config.getFuelCrashExplosionMaxPower(),
+                    config.getFuelCrashExplosionBasePower() + remainingFuel * config.getFuelCrashExplosionPowerPerRocket())
+                    : config.getFuelWallCrashExplosionPower();
+            ac.setFuelCount(0, config.getFuelMaxCapacity());
+
+            if (power > 0.1f) {
+                world.createExplosion(crashLoc, power, true, config.isFuelCrashExplosionBreakBlocks());
+            }
+            // Ignite extra fire patches around the wreckage
+            int patches = remainingFuel > 0 ? config.getFuelCrashFirePatches() : Math.min(4, config.getFuelCrashFirePatches());
+            for (int i = 0; i < patches; i++) {
+                int fx = crashLoc.getBlockX() + random.nextInt(9) - 4;
+                int fz = crashLoc.getBlockZ() + random.nextInt(9) - 4;
+                int fy = world.getHighestBlockYAt(fx, fz) + 1;
+                if (Math.abs(fy - crashLoc.getBlockY()) <= 6) {
+                    Block b = world.getBlockAt(fx, fy, fz);
+                    if (b.getType().isAir()) {
+                        b.setType(Material.FIRE, false);
+                    }
+                }
+            }
+        }
+
+        // Permanently destroy & disappear the crashed Boeing 787!
+        ac.despawnEntities();
+        aircraftById.remove(ac.getAircraftId());
+    }
+
+    private void spawnEngineEffects(Boeing787Aircraft ac, AircraftsConfig config) {
+        World world = ac.getWorld();
+        if (world == null || currentTick % 2 != 0) return;
+
+        double pivotY = ac.getY() + config.getPivotHeightBlocks();
+        Quaternionf rot = AircraftSeatLayout.buildRotation(ac.getYaw(), ac.getPitch(), ac.getRoll());
+
+        Vector3f left = AircraftSeatLayout.rotateLocal(rot,
+                AircraftSeatLayout.LEFT_ENGINE_EXHAUST_OFFSET.x,
+                AircraftSeatLayout.LEFT_ENGINE_EXHAUST_OFFSET.y,
+                AircraftSeatLayout.LEFT_ENGINE_EXHAUST_OFFSET.z);
+        Vector3f right = AircraftSeatLayout.rotateLocal(rot,
+                AircraftSeatLayout.RIGHT_ENGINE_EXHAUST_OFFSET.x,
+                AircraftSeatLayout.RIGHT_ENGINE_EXHAUST_OFFSET.y,
+                AircraftSeatLayout.RIGHT_ENGINE_EXHAUST_OFFSET.z);
+
+        Particle p = (ac.getPhase() == FlightPhase.AIRBORNE && ac.getY() > 180)
+                ? Particle.CLOUD
+                : (ac.getThrottlePercent() > 75.0 ? Particle.FLAME : Particle.SMOKE);
+
+        world.spawnParticle(p, ac.getX() + left.x, pivotY + left.y, ac.getZ() + left.z, 1, 0.08, 0.08, 0.08, 0.01);
+        world.spawnParticle(p, ac.getX() + right.x, pivotY + right.y, ac.getZ() + right.z, 1, 0.08, 0.08, 0.08, 0.01);
+    }
+
+    private static Vector directionFromYawPitch(float yawDeg, float pitchDeg) {
+        double yawRad = Math.toRadians(yawDeg);
+        double pitchRad = Math.toRadians(pitchDeg);
+        double cosP = Math.cos(pitchRad);
+        return new Vector(-Math.sin(yawRad) * cosP, -Math.sin(pitchRad), Math.cos(yawRad) * cosP).normalize();
+    }
+
+    private static void broadcastOccupants(Boeing787Aircraft ac, Component message) {
+        for (Player p : ac.getAllOccupants()) {
+            p.sendMessage(message);
+        }
+    }
+
+    private static void playOccupantsSound(Boeing787Aircraft ac, Sound sound, float vol, float pitch) {
+        for (Player p : ac.getAllOccupants()) {
+            p.playSound(p.getLocation(), sound, vol, pitch);
+        }
+    }
+}

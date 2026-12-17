@@ -1,0 +1,992 @@
+package dev.aircrafts.cockpit;
+
+import dev.aircrafts.AircraftsPlugin;
+import dev.aircrafts.config.AircraftsConfig;
+import dev.aircrafts.flight.AircraftManager;
+import dev.aircrafts.flight.FlightMath;
+import dev.aircrafts.fuel.OilFuelManager;
+import dev.aircrafts.hud.AircraftHud;
+import dev.aircrafts.integration.AircraftResourcePackInstaller;
+import dev.aircrafts.model.AircraftSeatLayout;
+import dev.aircrafts.model.Boeing787Aircraft;
+import dev.aircrafts.runway.RunwayBuilder;
+import dev.aircrafts.runway.RunwayPattern;
+import dev.aircrafts.runway.RunwayRegistry;
+import dev.aircrafts.runway.RunwayType;
+import dev.aircrafts.runway.SavedRunway;
+import io.papermc.paper.dialog.Dialog;
+import io.papermc.paper.registry.data.dialog.ActionButton;
+import io.papermc.paper.registry.data.dialog.DialogBase;
+import io.papermc.paper.registry.data.dialog.action.DialogAction;
+import io.papermc.paper.registry.data.dialog.body.DialogBody;
+import io.papermc.paper.registry.data.dialog.input.DialogInput;
+import io.papermc.paper.registry.data.dialog.input.SingleOptionDialogInput;
+import io.papermc.paper.registry.data.dialog.type.DialogType;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickCallback;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 100% Minecraft 26.4 Vanilla Server Dialog-based Boeing 787 Cockpit UI (ZERO chest menus!).
+ * Opened from the center hotbar item (Slot 4) inside the cockpit or via {@code /aircraft cockpit}.
+ */
+public final class CockpitMenu {
+
+    public enum SelectorMode {
+        TAKEOFF,
+        LANDING
+    }
+
+    private final AircraftsPlugin plugin;
+    private final AircraftManager aircraftManager;
+    private final PilotInventoryManager pilotInventoryManager;
+    private final OilFuelManager oilFuelManager;
+    private final RunwayRegistry runwayRegistry;
+    private final RunwayBuilder runwayBuilder;
+    private final AircraftResourcePackInstaller resourcePackInstaller;
+
+    public CockpitMenu(AircraftsPlugin plugin, AircraftManager aircraftManager,
+                       PilotInventoryManager pilotInventoryManager,
+                       OilFuelManager oilFuelManager,
+                       RunwayRegistry runwayRegistry, RunwayBuilder runwayBuilder,
+                       AircraftResourcePackInstaller resourcePackInstaller) {
+        this.plugin = plugin;
+        this.aircraftManager = aircraftManager;
+        this.pilotInventoryManager = pilotInventoryManager;
+        this.oilFuelManager = oilFuelManager;
+        this.runwayRegistry = runwayRegistry;
+        this.runwayBuilder = runwayBuilder;
+        this.resourcePackInstaller = resourcePackInstaller;
+    }
+
+    private static ClickCallback.Options callbackOptions() {
+        return ClickCallback.Options.builder()
+                .uses(1)
+                .lifetime(Duration.ofMinutes(5))
+                .build();
+    }
+
+    private ActionButton button(Component label, Component tooltip, int width, java.util.function.Consumer<Player> action) {
+        ActionButton.Builder builder = ActionButton.builder(label).width(width);
+        if (tooltip != null) {
+            builder.tooltip(tooltip);
+        }
+        builder.action(DialogAction.customClick((view, audience) -> {
+            if (audience instanceof Player p) {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    playClickSound(p);
+                    action.accept(p);
+                });
+            }
+        }, callbackOptions()));
+        return builder.build();
+    }
+
+    private ActionButton backButton(String label, java.util.function.Consumer<Player> target) {
+        return button(Component.text(label, NamedTextColor.GRAY), null, 150, target);
+    }
+
+    private Boeing787Aircraft resolveTargetAircraft(Player player) {
+        Boeing787Aircraft seated = aircraftManager.getAircraftForPlayer(player);
+        if (seated != null) return seated;
+        return aircraftManager.findNearestAircraft(player.getLocation(), 24.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Main Boeing 787 Cockpit Dialog (Center Slot 4 / /aircraft cockpit)
+    // -------------------------------------------------------------------------
+
+    public void openCockpit(Player player) {
+        AircraftsConfig config = plugin.getPluginConfig();
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        boolean piloting = ac != null && ac.isPilot(player);
+
+        List<DialogBody> body = new ArrayList<>();
+        if (ac != null) {
+            String unit = FlightMath.unitLabel(config.getSpeedUnit());
+            double spd = FlightMath.convertSpeed(ac.getCurrentSpeedBps(), config.getSpeedUnit());
+            String takeoffLabel = formatRunwayLabel(ac.getSelectedTakeoffRunwayName(), ac.isSelectedTakeoffRunwayReverse(), "Auto");
+            String landingLabel = ac.getDestinationRunwayName() != null
+                    ? formatRunwayLabel(ac.getDestinationRunwayName(), ac.isDestinationRunwayReverse(), "None")
+                    : (ac.isAutopilotTargetSet()
+                    ? String.format("XYZ (%.0f, %.0f, %.0f)", ac.getAutopilotTargetX(), ac.getAutopilotTargetY(), ac.getAutopilotTargetZ())
+                    : "Not Set");
+            String destInfo = "";
+            if (ac.isAutopilotTargetSet()) {
+                double dist = Math.hypot(ac.getAutopilotTargetX() - ac.getX(), ac.getAutopilotTargetZ() - ac.getZ());
+                double eta = FlightMath.estimateEtaSeconds(dist, ac.getCurrentSpeedBps(), config.getAutopilotCruiseSpeedBps());
+                destInfo = String.format(" | DST: %.0fm | ETA: %s", dist, FlightMath.formatEta(eta));
+            }
+            body.add(DialogBody.plainMessage(
+                    Component.text("Aircraft: ", NamedTextColor.GRAY)
+                            .append(Component.text("Boeing 787 [" + ac.getCallsign() + "]", NamedTextColor.AQUA, TextDecoration.BOLD))
+                            .append(Component.text(" | Phase: ", NamedTextColor.GRAY))
+                            .append(Component.text(AircraftHud.formatPhaseLabel(ac), NamedTextColor.GREEN, TextDecoration.BOLD))
+                            .append(Component.text(String.format(" | %.0f %s | ALT Y%.0f", spd, unit, ac.getY()), NamedTextColor.WHITE))
+            ));
+            body.add(DialogBody.plainMessage(
+                    Component.text("Fuel: ", NamedTextColor.GRAY)
+                            .append(Component.text(ac.getFuelCount() + " / " + config.getFuelMaxCapacity(),
+                                    ac.getFuelCount() > 50 ? NamedTextColor.GREEN : (ac.getFuelCount() > 0 ? NamedTextColor.YELLOW : NamedTextColor.RED)))
+                            .append(Component.text(" | THR: " + (int) ac.getThrottlePercent() + "% | PAX: "
+                                    + ac.getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT + " | AP: ", NamedTextColor.GRAY))
+                            .append(Component.text(ac.isAutopilotEnabled() ? "ON" : "OFF",
+                                    ac.isAutopilotEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD))
+            ));
+            body.add(DialogBody.plainMessage(
+                    Component.text("Takeoff: " + takeoffLabel + " | Dest: " + landingLabel + destInfo, NamedTextColor.YELLOW)
+            ));
+        } else {
+            body.add(DialogBody.plainMessage(
+                    Component.text("No Boeing 787 nearby. Spawn one below, then right-click its front Cockpit Area to pilot!", NamedTextColor.YELLOW)
+            ));
+        }
+
+        List<ActionButton> actions = new ArrayList<>();
+
+        if (piloting) {
+            actions.add(button(
+                    Component.text("Takeoff Roll", NamedTextColor.GREEN, TextDecoration.BOLD),
+                    Component.text("Start ~1500m runway takeoff roll", NamedTextColor.GRAY),
+                    150,
+                    aircraftManager::startTakeoffRoll
+            ));
+            actions.add(button(
+                    Component.text("Landing Approach", NamedTextColor.GOLD, TextDecoration.BOLD),
+                    Component.text("Deploy gear & flaps for ~1700m runway landing", NamedTextColor.GRAY),
+                    150,
+                    aircraftManager::startLandingApproach
+            ));
+            actions.add(button(
+                    Component.text("Autopilot & Flight Plan", NamedTextColor.AQUA, TextDecoration.BOLD),
+                    Component.text("Toggle AP, set XYZ, or pick Takeoff & Landing Runways + Sides", NamedTextColor.GRAY),
+                    150,
+                    this::openAutopilotMenu
+            ));
+            actions.add(button(
+                    Component.text(String.format("Throttle (%.0f%%)", ac.getThrottlePercent()), NamedTextColor.YELLOW, TextDecoration.BOLD),
+                    Component.text("Adjust GEnx engine throttle slider & presets", NamedTextColor.GRAY),
+                    150,
+                    this::openThrottleDialog
+            ));
+            actions.add(button(
+                    Component.text("Abort / Cut Throttle", NamedTextColor.RED),
+                    Component.text("Abort ground roll or cut Autopilot & throttle", NamedTextColor.GRAY),
+                    150,
+                    aircraftManager::abortFlightOperation
+            ));
+        } else if (ac != null) {
+            actions.add(button(
+                    Component.text("Enter Cockpit (Pilot)", NamedTextColor.GREEN, TextDecoration.BOLD),
+                    Component.text("Board cockpit & swap hotbar to flight controls", NamedTextColor.GRAY),
+                    150,
+                    p -> aircraftManager.boardCockpit(p, ac)
+            ));
+            actions.add(button(
+                    Component.text("Board Cabin (" + ac.getPassengerCount() + "/10)", NamedTextColor.AQUA, TextDecoration.BOLD),
+                    Component.text("Sit in one of the 10 Dreamliner passenger seats", NamedTextColor.GRAY),
+                    150,
+                    p -> aircraftManager.boardPassenger(p, ac)
+            ));
+        }
+
+        if (ac != null) {
+            actions.add(button(
+                    Component.text("Fuel Tank (" + ac.getFuelCount() + "/" + config.getFuelMaxCapacity() + ")",
+                            ac.getFuelCount() > 0 ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD),
+                    Component.text("Manage the 25,000-rocket onboard fuel tank (Vanilla Dialog)", NamedTextColor.GRAY),
+                    150,
+                    this::openFuelDialog
+            ));
+            actions.add(button(
+                    Component.text("Passengers (" + ac.getPassengerCount() + "/10)", NamedTextColor.WHITE),
+                    Component.text("View passenger manifest & seats (1A-5B)", NamedTextColor.GRAY),
+                    150,
+                    this::openPassengersDialog
+            ));
+        }
+
+        actions.add(button(
+                Component.text("Runways & Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD),
+                Component.text("Get Start/End blocks, manage saved runways, or build 2000m runway", NamedTextColor.GRAY),
+                150,
+                this::openRunwaysHubDialog
+        ));
+
+        actions.add(button(
+                Component.text("Spawn Boeing 787", NamedTextColor.GREEN),
+                Component.text("Spawn a new Short Boeing 787 at your location", NamedTextColor.GRAY),
+                150,
+                p -> aircraftManager.spawnBoeing787(p, null)
+        ));
+
+        if (ac != null) {
+            actions.add(button(
+                    Component.text("Flight Status", NamedTextColor.WHITE),
+                    Component.text("View full Boeing 787 telemetry & specs", NamedTextColor.GRAY),
+                    150,
+                    this::openStatusDialog
+            ));
+            actions.add(button(
+                    Component.text("Remove This 787", NamedTextColor.RED),
+                    Component.text("Despawn Boeing 787 " + ac.getCallsign(), NamedTextColor.GRAY),
+                    150,
+                    p -> aircraftManager.removeAircraft(ac, p)
+            ));
+        }
+
+        actions.add(button(
+                Component.text("Test GPWS Alarm", NamedTextColor.RED),
+                Component.text("Test the 'TERRAIN! PULL UP!' voice warning", NamedTextColor.GRAY),
+                150,
+                p -> AircraftHud.playTestGpwsAlert(p, config)
+        ));
+
+        if (piloting) {
+            actions.add(button(
+                    Component.text("Exit Cockpit", NamedTextColor.DARK_RED, TextDecoration.BOLD),
+                    Component.text("Leave cockpit & restore your original inventory", NamedTextColor.GRAY),
+                    150,
+                    p -> aircraftManager.exitAircraft(p, true)
+            ));
+        }
+
+        if (player.hasPermission("aircrafts.admin")) {
+            actions.add(button(
+                    Component.text("Push 787 Pack to RPM", NamedTextColor.LIGHT_PURPLE),
+                    Component.text("Push Aircrafts-Boeing787.zip to ResourcePackManager & reload", NamedTextColor.GRAY),
+                    150,
+                    p -> {
+                        var res = resourcePackInstaller.pushToResourcePackManager(true);
+                        p.sendMessage(Component.text("[787 ResourcePack] ", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD)
+                                .append(Component.text(res.message(), res.pushed() ? NamedTextColor.GREEN : NamedTextColor.YELLOW)));
+                    }
+            ));
+            actions.add(button(
+                    Component.text("Reload Config", NamedTextColor.GRAY),
+                    Component.text("Reload Aircrafts config.yml", NamedTextColor.GRAY),
+                    150,
+                    p -> {
+                        plugin.reloadPluginConfig();
+                        p.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .append(Component.text("Configuration reloaded!", NamedTextColor.GREEN)));
+                        openCockpit(p);
+                    }
+            ));
+        }
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Boeing 787 Glass Cockpit", NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions)
+                        .columns(2)
+                        .exitAction(ActionButton.builder(Component.text("Close", NamedTextColor.GRAY)).width(150).build())
+                        .build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Throttle Slider & Presets Dialog
+    // -------------------------------------------------------------------------
+
+    public void openThrottleDialog(Player player) {
+        Boeing787Aircraft ac = aircraftManager.getPilotedAircraft(player);
+        if (ac == null) {
+            player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.RED)
+                    .append(Component.text("Enter a Boeing 787 cockpit first!", NamedTextColor.RED)));
+            return;
+        }
+        float current = (float) Math.round(ac.getThrottlePercent());
+
+        ActionButton applyBtn = ActionButton.builder(Component.text("Apply Throttle", NamedTextColor.GREEN, TextDecoration.BOLD))
+                .width(150)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        Float val = view.getFloat("throttle");
+                        double target = val != null ? val : current;
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            playClickSound(p);
+                            aircraftManager.setThrottle(p, target);
+                            p.sendMessage(Component.text("[Throttle] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                                    .append(Component.text(String.format("GEnx engines set to %.0f%%.", target), NamedTextColor.WHITE)));
+                            openCockpit(p);
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        List<ActionButton> actions = List.of(
+                applyBtn,
+                button(Component.text("Idle (0%)", NamedTextColor.RED), null, 110, p -> { aircraftManager.setThrottle(p, 0); openThrottleDialog(p); }),
+                button(Component.text("Approach (35%)", NamedTextColor.GOLD), null, 110, p -> { aircraftManager.setThrottle(p, 35); openThrottleDialog(p); }),
+                button(Component.text("Cruise (75%)", NamedTextColor.AQUA), null, 110, p -> { aircraftManager.setThrottle(p, 75); openThrottleDialog(p); }),
+                button(Component.text("TOGA (100%)", NamedTextColor.GREEN, TextDecoration.BOLD), null, 110, p -> { aircraftManager.setThrottle(p, 100); openThrottleDialog(p); }),
+                backButton("Back to Cockpit", this::openCockpit)
+        );
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Engine Throttle Control", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                        .body(List.of(DialogBody.plainMessage(
+                                Component.text(String.format("Current Throttle: %.0f%% | Fuel: %d",
+                                        ac.getThrottlePercent(), ac.getFuelCount()), NamedTextColor.WHITE))))
+                        .inputs(List.of(
+                                DialogInput.numberRange("throttle", Component.text("Throttle (%)", NamedTextColor.AQUA), 0.0f, 100.0f)
+                                        .initial(current)
+                                        .step(5.0f)
+                                        .width(240)
+                                        .build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Onboard Fuel Tank Dialog (Supports up to 25,000 Firework Rockets — Zero Chest Menus!)
+    // -------------------------------------------------------------------------
+
+    public void openFuelDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        if (ac == null) {
+            player.sendMessage(Component.text("[Fuel] ", NamedTextColor.RED)
+                    .append(Component.text("Stand near or sit inside a Boeing 787 to manage its fuel tank!", NamedTextColor.RED)));
+            return;
+        }
+        AircraftsConfig config = plugin.getPluginConfig();
+        int maxCap = config.getFuelMaxCapacity();
+        int tank = ac.getFuelCount();
+        boolean inHotbarSwap = pilotInventoryManager.isInPilotHotbarMode(player.getUniqueId());
+        int invOil = inHotbarSwap ? 0 : countInventoryFuel(player);
+        boolean canInstantRefuel = player.getGameMode() == GameMode.CREATIVE || player.hasPermission("aircrafts.admin");
+
+        double ratio = (double) tank / Math.max(1, maxCap);
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(
+                        Component.text("Boeing 787 [" + ac.getCallsign() + "] Fuel Tank: ", NamedTextColor.GRAY)
+                                .append(Component.text(tank + " / " + maxCap + " oil ",
+                                        tank > 50 ? NamedTextColor.GREEN : (tank > 0 ? NamedTextColor.YELLOW : NamedTextColor.RED), TextDecoration.BOLD))
+                                .append(Component.text(FlightMath.progressBar(ratio, 14), NamedTextColor.AQUA))
+                ),
+                DialogBody.plainMessage(
+                        Component.text(inHotbarSwap
+                                        ? "Tip: Leave cockpit & hold Aviation Oil Fuel (or craft: 1 Coal center + 4 Water Buckets around it) to load fuel!"
+                                        : ("Aviation Oil Fuel in your inventory: " + invOil + " (or right-click plane while holding Oil Fuel!)"),
+                                NamedTextColor.YELLOW)
+                )
+        );
+
+        List<ActionButton> actions = new ArrayList<>();
+        if (!inHotbarSwap) {
+            actions.add(button(Component.text("Load +64 Oil Fuel", NamedTextColor.GREEN), null, 150, p -> {
+                int loaded = transferInventoryToTank(p, ac, 64, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Loaded " + loaded + " Oil Fuel -> Tank: " + ac.getFuelCount() + "/" + maxCap, NamedTextColor.WHITE)));
+                openFuelDialog(p);
+            }));
+            actions.add(button(Component.text("Load +512 Oil Fuel", NamedTextColor.GREEN, TextDecoration.BOLD), null, 150, p -> {
+                int loaded = transferInventoryToTank(p, ac, 512, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Loaded " + loaded + " Oil Fuel -> Tank: " + ac.getFuelCount() + "/" + maxCap, NamedTextColor.WHITE)));
+                openFuelDialog(p);
+            }));
+            actions.add(button(Component.text("Load ALL Oil Fuel", NamedTextColor.AQUA, TextDecoration.BOLD), null, 150, p -> {
+                int loaded = transferInventoryToTank(p, ac, maxCap, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Loaded " + loaded + " Oil Fuel -> Tank: " + ac.getFuelCount() + "/" + maxCap, NamedTextColor.WHITE)));
+                openFuelDialog(p);
+            }));
+            actions.add(button(Component.text("Unload -64 Oil Fuel", NamedTextColor.GOLD), null, 150, p -> {
+                int unloaded = transferTankToInventory(p, ac, 64);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                        .append(Component.text("Unloaded " + unloaded + " Oil Fuel -> Tank: " + ac.getFuelCount() + "/" + maxCap, NamedTextColor.WHITE)));
+                openFuelDialog(p);
+            }));
+        }
+
+        if (canInstantRefuel) {
+            actions.add(button(Component.text("Refuel +1,000 (Ground Crew)", NamedTextColor.AQUA), null, 150, p -> {
+                int added = ac.addFuel(1000, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                        .append(Component.text("Ground crew added " + added + " fuel -> " + ac.getFuelCount() + "/" + maxCap, NamedTextColor.WHITE)));
+                openFuelDialog(p);
+            }));
+            actions.add(button(Component.text("Fill Tank FULL (" + maxCap + ")", NamedTextColor.GREEN, TextDecoration.BOLD), null, 150, p -> {
+                ac.setFuelCount(maxCap, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Tank filled to maximum capacity: " + maxCap + "/" + maxCap + "!", NamedTextColor.GREEN)));
+                openFuelDialog(p);
+            }));
+            actions.add(button(Component.text("Drain Tank (0)", NamedTextColor.RED), null, 150, p -> {
+                ac.setFuelCount(0, maxCap);
+                p.sendMessage(Component.text("[Fuel] ", NamedTextColor.RED)
+                        .append(Component.text("Fuel tank drained to 0.", NamedTextColor.YELLOW)));
+                openFuelDialog(p);
+            }));
+        }
+
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Boeing 787 Fuel Tank (Max " + maxCap + ")", NamedTextColor.GOLD, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Autopilot & Flight Plan Menu (XYZ + Dual Takeoff & Landing Runways + Sides)
+    // -------------------------------------------------------------------------
+
+    public void openAutopilotMenu(Player player) {
+        Boeing787Aircraft ac = aircraftManager.getPilotedAircraft(player);
+        if (ac == null) {
+            player.sendMessage(Component.text("[Autopilot] ", NamedTextColor.RED)
+                    .append(Component.text("Enter the Boeing 787 cockpit first!", NamedTextColor.RED)));
+            return;
+        }
+        AircraftsConfig config = plugin.getPluginConfig();
+        String takeoffLabel = formatRunwayLabel(ac.getSelectedTakeoffRunwayName(), ac.isSelectedTakeoffRunwayReverse(), "Auto");
+        String landingLabel = ac.getDestinationRunwayName() != null
+                ? formatRunwayLabel(ac.getDestinationRunwayName(), ac.isDestinationRunwayReverse(), "None")
+                : (ac.isAutopilotTargetSet()
+                ? String.format("XYZ (%.0f, %.0f, %.0f)", ac.getAutopilotTargetX(), ac.getAutopilotTargetY(), ac.getAutopilotTargetZ())
+                : "Not Set");
+
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(
+                        Component.text("Autopilot: ", NamedTextColor.GRAY)
+                                .append(Component.text(ac.isAutopilotEnabled() ? "ENGAGED" : "DISENGAGED",
+                                        ac.isAutopilotEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD))
+                                .append(Component.text(" | Cruise Y" + (int) config.getAutopilotCruiseAltitudeY(), NamedTextColor.AQUA))
+                ),
+                DialogBody.plainMessage(Component.text("Takeoff Runway: " + takeoffLabel, NamedTextColor.GREEN)),
+                DialogBody.plainMessage(Component.text("Landing Target: " + landingLabel, NamedTextColor.YELLOW))
+        );
+
+        List<ActionButton> actions = List.of(
+                button(Component.text(ac.isAutopilotEnabled() ? "Disengage Autopilot" : "Engage Autopilot",
+                        ac.isAutopilotEnabled() ? NamedTextColor.RED : NamedTextColor.GREEN, TextDecoration.BOLD),
+                        null, 150, p -> { aircraftManager.toggleAutopilot(p); openAutopilotMenu(p); }),
+                button(Component.text("Enter XYZ Destination", NamedTextColor.AQUA, TextDecoration.BOLD),
+                        null, 150, this::openXyzInputDialog),
+                button(Component.text("Select Takeoff Runway", NamedTextColor.GREEN),
+                        Component.text("Pick Takeoff Runway & Side (Normal / Reverse)", NamedTextColor.GRAY),
+                        150, p -> openRunwaySelectorDialog(p, SelectorMode.TAKEOFF)),
+                button(Component.text("Select Landing Runway", NamedTextColor.GOLD),
+                        Component.text("Pick Landing Runway & Side for 1400m Straight-In ILS Autoland", NamedTextColor.GRAY),
+                        150, p -> openRunwaySelectorDialog(p, SelectorMode.LANDING)),
+                button(Component.text("3D Route Circles: " + (ac.isRouteRingsEnabled() ? "ON" : "OFF"),
+                        ac.isRouteRingsEnabled() ? NamedTextColor.GREEN : NamedTextColor.GRAY, TextDecoration.BOLD),
+                        Component.text("Toggle 3D sky navigation circles showing the recommended route", NamedTextColor.GRAY),
+                        150, p -> {
+                            ac.setRouteRingsEnabled(!ac.isRouteRingsEnabled());
+                            p.sendMessage(Component.text("[Navigation] 3D route circles "
+                                    + (ac.isRouteRingsEnabled() ? "ENABLED" : "DISABLED") + ".", NamedTextColor.AQUA));
+                            openAutopilotMenu(p);
+                        }),
+                button(Component.text("Clear Destination", NamedTextColor.RED),
+                        null, 150, p -> {
+                            ac.clearAutopilotTarget();
+                            p.sendMessage(Component.text("[Autopilot] Destination cleared.", NamedTextColor.YELLOW));
+                            openAutopilotMenu(p);
+                        }),
+                backButton("Back to Cockpit", this::openCockpit)
+        );
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Autopilot & Flight Plan", NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openXyzInputDialog(Player player) {
+        Boeing787Aircraft ac = aircraftManager.getPilotedAircraft(player);
+        if (ac == null) return;
+
+        String initX = ac.isAutopilotTargetSet() ? String.valueOf(Math.round(ac.getAutopilotTargetX())) : String.valueOf(Math.round(ac.getX()));
+        String initY = ac.isAutopilotTargetSet() ? String.valueOf(Math.round(ac.getAutopilotTargetY())) : String.valueOf(Math.round(ac.getY()));
+        String initZ = ac.isAutopilotTargetSet() ? String.valueOf(Math.round(ac.getAutopilotTargetZ())) : String.valueOf(Math.round(ac.getZ() + 2000));
+
+        ActionButton saveAndEngage = ActionButton.builder(Component.text("Set & Engage AP", NamedTextColor.GREEN, TextDecoration.BOLD))
+                .width(150)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String sx = view.getText("x");
+                        String sy = view.getText("y");
+                        String sz = view.getText("z");
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            try {
+                                double x = Double.parseDouble(sx.trim());
+                                double y = Double.parseDouble(sy.trim());
+                                double z = Double.parseDouble(sz.trim());
+                                aircraftManager.setAutopilotDestinationXyz(p, x, y, z, true);
+                                openAutopilotMenu(p);
+                            } catch (Exception ex) {
+                                p.sendMessage(Component.text("[Autopilot] Invalid XYZ numbers.", NamedTextColor.RED));
+                            }
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        ActionButton saveStandby = ActionButton.builder(Component.text("Set Destination Only", NamedTextColor.YELLOW))
+                .width(150)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String sx = view.getText("x");
+                        String sy = view.getText("y");
+                        String sz = view.getText("z");
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            try {
+                                double x = Double.parseDouble(sx.trim());
+                                double y = Double.parseDouble(sy.trim());
+                                double z = Double.parseDouble(sz.trim());
+                                aircraftManager.setAutopilotDestinationXyz(p, x, y, z, false);
+                                openAutopilotMenu(p);
+                            } catch (Exception ex) {
+                                p.sendMessage(Component.text("[Autopilot] Invalid XYZ numbers.", NamedTextColor.RED));
+                            }
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Enter Destination XYZ", NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .inputs(List.of(
+                                DialogInput.text("x", Component.text("Target X", NamedTextColor.WHITE)).initial(initX).build(),
+                                DialogInput.text("y", Component.text("Target Y", NamedTextColor.WHITE)).initial(initY).build(),
+                                DialogInput.text("z", Component.text("Target Z", NamedTextColor.WHITE)).initial(initZ).build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(List.of(saveAndEngage, saveStandby, backButton("Back", this::openAutopilotMenu)))
+                        .columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openRunwaySelectorDialog(Player player, SelectorMode mode) {
+        String worldName = player.getWorld().getName();
+        List<SavedRunway> list = mode == SelectorMode.TAKEOFF
+                ? runwayRegistry.getTakeoffRunwaysInWorld(worldName)
+                : runwayRegistry.getLandingRunwaysInWorld(worldName);
+
+        List<ActionButton> actions = new ArrayList<>();
+        for (SavedRunway rwy : list) {
+            actions.add(button(
+                    Component.text(rwy.getName() + " (" + Math.round(rwy.getLength()) + "m)", NamedTextColor.AQUA, TextDecoration.BOLD),
+                    Component.text("RWY " + rwy.getDesignation(false) + " / " + rwy.getDesignation(true)
+                            + " • " + rwy.getType().getDisplayName(), NamedTextColor.GRAY),
+                    200,
+                    p -> openRunwaySideDialog(p, rwy, mode)
+            ));
+        }
+        actions.add(backButton("Back", this::openAutopilotMenu));
+
+        String title = mode == SelectorMode.TAKEOFF ? "Select Takeoff Runway" : "Select Landing Runway";
+        List<DialogBody> body = list.isEmpty()
+                ? List.of(DialogBody.plainMessage(Component.text("No complete saved runways in this world yet! Use Runways & Blocks -> Get Runway Blocks.", NamedTextColor.YELLOW)))
+                : List.of(DialogBody.plainMessage(Component.text("Pick a runway to choose its departure/approach side:", NamedTextColor.GRAY)));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text(title, NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openRunwaySideDialog(Player player, SavedRunway rwy, SelectorMode mode) {
+        String normalDes = rwy.getDesignation(false);
+        String revDes = rwy.getDesignation(true);
+
+        List<ActionButton> actions = List.of(
+                button(Component.text("Side A: Start -> End (RWY " + normalDes + ")", NamedTextColor.GREEN, TextDecoration.BOLD),
+                        Component.text(String.format("Entry: %.0f, %.0f, %.0f", rwy.getEntryX(false), rwy.getEntryY(false), rwy.getEntryZ(false)), NamedTextColor.GRAY),
+                        240,
+                        p -> {
+                            if (mode == SelectorMode.TAKEOFF) {
+                                aircraftManager.selectTakeoffRunway(p, rwy, false);
+                            } else {
+                                aircraftManager.selectLandingRunway(p, rwy, false, true);
+                            }
+                            openAutopilotMenu(p);
+                        }),
+                button(Component.text("Side B: End -> Start (RWY " + revDes + ")", NamedTextColor.GOLD, TextDecoration.BOLD),
+                        Component.text(String.format("Entry: %.0f, %.0f, %.0f", rwy.getEntryX(true), rwy.getEntryY(true), rwy.getEntryZ(true)), NamedTextColor.GRAY),
+                        240,
+                        p -> {
+                            if (mode == SelectorMode.TAKEOFF) {
+                                aircraftManager.selectTakeoffRunway(p, rwy, true);
+                            } else {
+                                aircraftManager.selectLandingRunway(p, rwy, true, true);
+                            }
+                            openAutopilotMenu(p);
+                        }),
+                backButton("Back", p -> openRunwaySelectorDialog(p, mode))
+        );
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Choose Runway Side: " + rwy.getName(), NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(List.of(DialogBody.plainMessage(
+                                Component.text(String.format("Length: %.0fm | Type: %s", rwy.getLength(), rwy.getType().getDisplayName()), NamedTextColor.YELLOW))))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Passengers Dialog (10 Passenger Seats: 1A-5B)
+    // -------------------------------------------------------------------------
+
+    public void openPassengersDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        if (ac == null) return;
+
+        List<Player> pax = ac.getPassengers();
+        Player pilot = ac.getPilot();
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < pax.size(); i++) {
+            if (i > 0) names.append(", ");
+            names.append(pax.get(i).getName());
+        }
+
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(Component.text("Pilot: " + (pilot != null ? pilot.getName() : "Empty"), NamedTextColor.AQUA)),
+                DialogBody.plainMessage(Component.text("Passengers (" + pax.size() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT + "): "
+                        + (pax.isEmpty() ? "None" : names), NamedTextColor.WHITE))
+        );
+
+        List<ActionButton> actions = new ArrayList<>();
+        if (ac.isPilot(player) && !pax.isEmpty()) {
+            actions.add(button(Component.text("Disembark All Passengers", NamedTextColor.RED), null, 180, p -> {
+                for (Player passenger : List.copyOf(ac.getPassengers())) {
+                    aircraftManager.exitAircraft(passenger, true);
+                }
+                openPassengersDialog(p);
+            }));
+        }
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Boeing 787 Cabin Manifest", NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Runways Hub, Runway Block Builder & 2000m Runway Builder Dialogs
+    // -------------------------------------------------------------------------
+
+    public void openRunwaysHubDialog(Player player) {
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(button(
+                Component.text("Get Runway Start/End Blocks", NamedTextColor.GREEN, TextDecoration.BOLD),
+                Component.text("Receive named Start & End marker blocks", NamedTextColor.GRAY),
+                200,
+                this::openGetRunwayBlocksDialog
+        ));
+        actions.add(button(
+                Component.text("Build 2000m Straight Runway", NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Generate a realistic 2000-block ICAO runway ahead of you", NamedTextColor.GRAY),
+                200,
+                this::openBuildRunwayDialog
+        ));
+        actions.add(button(
+                Component.text("Import Legacy ElytraFly Runways", NamedTextColor.AQUA, TextDecoration.BOLD),
+                Component.text("Copy saved runways from plugins/ElytraFly/runways.yml into Aircrafts", NamedTextColor.GRAY),
+                200,
+                p -> {
+                    int imported = runwayRegistry.importFromLegacyElytraFly();
+                    p.sendMessage(Component.text("[Runways] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .append(Component.text(imported > 0
+                                    ? ("Imported " + imported + " runway(s) into plugins/Aircrafts/runways.yml!")
+                                    : ("All runways already up to date in plugins/Aircrafts/runways.yml (" + runwayRegistry.getAllRunways().size() + " total)."),
+                                    NamedTextColor.GREEN)));
+                    openRunwaysHubDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Cancel Runway Build", NamedTextColor.RED),
+                null,
+                200,
+                runwayBuilder::cancelBuild
+        ));
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Runways & Marker Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD))
+                        .body(List.of(DialogBody.plainMessage(
+                                Component.text("Saved Runways: " + runwayRegistry.getAllRunways().size(), NamedTextColor.WHITE))))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openGetRunwayBlocksDialog(Player player) {
+        String defaultName = runwayRegistry.nextDefaultRunwayName();
+        List<SingleOptionDialogInput.OptionEntry> roleOptions = List.of(
+                SingleOptionDialogInput.OptionEntry.create("BOTH", Component.text("Takeoff & Landing"), true),
+                SingleOptionDialogInput.OptionEntry.create("TAKEOFF", Component.text("Takeoff Only"), false),
+                SingleOptionDialogInput.OptionEntry.create("LANDING", Component.text("Landing Only"), false)
+        );
+
+        ActionButton giveBtn = ActionButton.builder(Component.text("Give Start & End Blocks", NamedTextColor.GREEN, TextDecoration.BOLD))
+                .width(180)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String name = view.getText("name");
+                        String roleStr = view.getText("role");
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (pilotInventoryManager.isInPilotHotbarMode(p.getUniqueId())) {
+                                p.sendMessage(Component.text("[Runway Blocks] ", NamedTextColor.YELLOW)
+                                        .append(Component.text("Exit the cockpit first so the blocks go into your real inventory!", NamedTextColor.YELLOW)));
+                                return;
+                            }
+                            runwayRegistry.giveRunwayBlockPair(p, name, RunwayType.parseOrDefault(roleStr, RunwayType.BOTH));
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Create Runway Marker Blocks", NamedTextColor.GREEN, TextDecoration.BOLD))
+                        .inputs(List.of(
+                                DialogInput.text("name", Component.text("Runway Name", NamedTextColor.WHITE)).initial(defaultName).build(),
+                                DialogInput.singleOption("role", Component.text("Runway Role", NamedTextColor.WHITE), roleOptions).build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(List.of(giveBtn, backButton("Back", this::openRunwaysHubDialog))).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openBuildRunwayDialog(Player player) {
+        ActionButton buildBtn = ActionButton.builder(Component.text("Start Building Runway", NamedTextColor.GOLD, TextDecoration.BOLD))
+                .width(180)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String lenStr = view.getText("length");
+                        String widStr = view.getText("width");
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (!p.hasPermission("aircrafts.runway.build")) {
+                                p.sendMessage(Component.text("[Runway] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                                return;
+                            }
+                            try {
+                                int len = Integer.parseInt(lenStr.trim());
+                                int wid = Integer.parseInt(widStr.trim());
+                                runwayBuilder.startBuild(p, len, wid);
+                            } catch (Exception ex) {
+                                p.sendMessage(Component.text("[Runway] Invalid length/width numbers.", NamedTextColor.RED));
+                            }
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Build Realistic Runway", NamedTextColor.GOLD, TextDecoration.BOLD))
+                        .body(List.of(DialogBody.plainMessage(
+                                Component.text("Builds a straight ICAO runway in the direction you are facing.", NamedTextColor.GRAY))))
+                        .inputs(List.of(
+                                DialogInput.text("length", Component.text("Length (100-5000)", NamedTextColor.WHITE))
+                                        .initial(String.valueOf(RunwayPattern.DEFAULT_LENGTH)).build(),
+                                DialogInput.text("width", Component.text("Width (11-45)", NamedTextColor.WHITE))
+                                        .initial(String.valueOf(RunwayPattern.DEFAULT_WIDTH)).build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(List.of(buildBtn, backButton("Back", this::openRunwaysHubDialog))).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openRenameRunwayDialog(Player player, SavedRunway rwy) {
+        List<SingleOptionDialogInput.OptionEntry> roleOptions = List.of(
+                SingleOptionDialogInput.OptionEntry.create("BOTH", Component.text("Takeoff & Landing"), rwy.getType() == RunwayType.BOTH),
+                SingleOptionDialogInput.OptionEntry.create("TAKEOFF", Component.text("Takeoff Only"), rwy.getType() == RunwayType.TAKEOFF),
+                SingleOptionDialogInput.OptionEntry.create("LANDING", Component.text("Landing Only"), rwy.getType() == RunwayType.LANDING)
+        );
+
+        ActionButton saveBtn = ActionButton.builder(Component.text("Save Runway Settings", NamedTextColor.GREEN, TextDecoration.BOLD))
+                .width(180)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String newName = view.getText("name");
+                        String newRole = view.getText("role");
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            String activeName = rwy.getName();
+                            if (newName != null && !newName.isBlank() && !newName.trim().equals(rwy.getName())) {
+                                if (runwayRegistry.renameRunway(rwy.getName(), newName.trim())) {
+                                    activeName = newName.trim();
+                                }
+                            }
+                            runwayRegistry.setRunwayType(activeName, RunwayType.parseOrDefault(newRole, rwy.getType()));
+                            p.sendMessage(Component.text("[Runway] Updated runway '" + activeName + "'.", NamedTextColor.GREEN));
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Configure Runway: " + rwy.getName(), NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .inputs(List.of(
+                                DialogInput.text("name", Component.text("Runway Name", NamedTextColor.WHITE)).initial(rwy.getName()).build(),
+                                DialogInput.singleOption("role", Component.text("Runway Role", NamedTextColor.WHITE), roleOptions).build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(List.of(saveBtn)).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Flight Status Dialog
+    // -------------------------------------------------------------------------
+
+    public void openStatusDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        AircraftsConfig config = plugin.getPluginConfig();
+        if (ac == null) {
+            openCockpit(player);
+            return;
+        }
+        String unit = FlightMath.unitLabel(config.getSpeedUnit());
+        double spd = FlightMath.convertSpeed(ac.getCurrentSpeedBps(), config.getSpeedUnit());
+
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(Component.text("Boeing 787 [" + ac.getCallsign() + "] Owner: " + ac.getOwnerName(), NamedTextColor.AQUA, TextDecoration.BOLD)),
+                DialogBody.plainMessage(Component.text(String.format("Position: %.1f, %.1f, %.1f | Yaw %.0f° Pitch %.0f° Roll %.0f°",
+                        ac.getX(), ac.getY(), ac.getZ(), ac.getYaw(), FlightMath.toAviationPitchDeg(ac.getPitch()), ac.getRoll()), NamedTextColor.WHITE)),
+                DialogBody.plainMessage(Component.text(String.format("Speed: %.1f %s | Throttle: %.0f%% | Gear: %s",
+                        spd, unit, ac.getThrottlePercent(), ac.isLandingGearDeployed() ? "DOWN" : "UP"), NamedTextColor.YELLOW)),
+                DialogBody.plainMessage(Component.text(String.format("Fuel Tank: %d / %d | Seats: %d Pilot + %d / %d Passengers",
+                        ac.getFuelCount(), config.getFuelMaxCapacity(), ac.getPilot() != null ? 1 : 0,
+                        ac.getPassengerCount(), AircraftSeatLayout.PASSENGER_SEAT_COUNT), NamedTextColor.GREEN)),
+                DialogBody.plainMessage(Component.text(String.format("Runway Requirements: Takeoff ~%.0fm | Landing ~%.0fm | AP Cruise Y%.0f",
+                        config.getTakeoffMinRunwayDistance(), config.getLandingTargetRolloutDistance(), config.getAutopilotCruiseAltitudeY()), NamedTextColor.GRAY))
+        );
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Boeing 787 Telemetry & Specs", NamedTextColor.WHITE, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(List.of(backButton("Back to Cockpit", this::openCockpit))).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private int countInventoryFuel(Player player) {
+        int total = 0;
+        for (ItemStack is : player.getInventory().getStorageContents()) {
+            if (isFuelStack(is)) {
+                total += is.getAmount();
+            }
+        }
+        return total;
+    }
+
+    private boolean isFuelStack(ItemStack stack) {
+        return stack != null && !stack.getType().isAir()
+                && (oilFuelManager.isOilFuel(stack) || stack.getType() == Material.FIREWORK_ROCKET);
+    }
+
+    public int transferInventoryToTank(Player player, Boeing787Aircraft ac, int maxToLoad, int tankCapacity) {
+        int space = Math.max(0, tankCapacity - ac.getFuelCount());
+        int wanted = Math.min(space, maxToLoad);
+        if (wanted <= 0) return 0;
+
+        PlayerInventory inv = player.getInventory();
+        int loaded = 0;
+        for (int slot = 0; slot < 36 && loaded < wanted; slot++) {
+            ItemStack stack = inv.getItem(slot);
+            if (!isFuelStack(stack)) continue;
+            int take = Math.min(stack.getAmount(), wanted - loaded);
+            if (take >= stack.getAmount()) {
+                inv.setItem(slot, null);
+            } else {
+                stack.setAmount(stack.getAmount() - take);
+            }
+            loaded += take;
+        }
+        ac.addFuel(loaded, tankCapacity);
+        return loaded;
+    }
+
+    public int transferTankToInventory(Player player, Boeing787Aircraft ac, int maxToUnload) {
+        int available = Math.min(ac.getFuelCount(), maxToUnload);
+        if (available <= 0) return 0;
+
+        int remaining = available;
+        PlayerInventory inv = player.getInventory();
+        int given = 0;
+        while (remaining > 0) {
+            int batch = Math.min(64, remaining);
+            Map<Integer, ItemStack> overflow = inv.addItem(oilFuelManager.createOilFuelItem(batch));
+            int notFit = overflow.values().stream().mapToInt(ItemStack::getAmount).sum();
+            int added = batch - notFit;
+            given += added;
+            remaining -= batch;
+            if (notFit > 0) break;
+        }
+        ac.removeFuel(given);
+        return given;
+    }
+
+    private String formatRunwayLabel(String name, boolean reverse, String fallback) {
+        if (name == null || name.isBlank()) return fallback;
+        return runwayRegistry.getRunway(name)
+                .map(r -> r.getName() + " (RWY " + r.getDesignation(reverse) + ")")
+                .orElse(name + (reverse ? " [Rev]" : ""));
+    }
+
+    private void playClickSound(Player p) {
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            p.playSound(p.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, 1.15f);
+        }
+    }
+}

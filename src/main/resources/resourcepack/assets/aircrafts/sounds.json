@@ -1,0 +1,11 @@
+{
+  "gpws.terrain_pull_up": {
+    "subtitle": "GPWS: Terrain! Pull Up!",
+    "sounds": [
+      {
+        "name": "aircrafts:gpws/terrain_pull_up",
+        "stream": true
+      }
+    ]
+  }
+}
