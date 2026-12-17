@@ -177,34 +177,34 @@ public final class AircraftListener implements Listener {
     }
 
     // -------------------------------------------------------------------------
-    // 3. Protect Temporary Cockpit Flight-Control Hotbar from Modification/Drops
+    // 3. Protect ONLY the 4 Cockpit Control Items (Other items work & drop normally!)
     // -------------------------------------------------------------------------
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onInventoryClick(InventoryClickEvent event) {
-        if (event.getWhoClicked() instanceof Player p && pilotInventoryManager.isInPilotHotbarMode(p.getUniqueId())) {
+        if (!(event.getWhoClicked() instanceof Player p)) return;
+        boolean touchesControl = pilotInventoryManager.isControlItem(event.getCurrentItem())
+                || pilotInventoryManager.isControlItem(event.getCursor());
+        if (!touchesControl && event.getHotbarButton() >= 0) {
+            touchesControl = pilotInventoryManager.isControlItem(p.getInventory().getItem(event.getHotbarButton()));
+        }
+        if (touchesControl) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onItemDrop(PlayerDropItemEvent event) {
-        if (pilotInventoryManager.isInPilotHotbarMode(event.getPlayer().getUniqueId())
-                || pilotInventoryManager.isControlItem(event.getItemDrop().getItemStack())) {
+        // Only prevent dropping the 4 airplane control buttons; all other items drop normally!
+        if (pilotInventoryManager.isControlItem(event.getItemDrop().getItemStack())) {
             event.setCancelled(true);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onSwapHands(PlayerSwapHandItemsEvent event) {
-        if (pilotInventoryManager.isInPilotHotbarMode(event.getPlayer().getUniqueId())) {
-            event.setCancelled(true);
-        }
-    }
-
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onPickupItem(EntityPickupItemEvent event) {
-        if (event.getEntity() instanceof Player p && pilotInventoryManager.isInPilotHotbarMode(p.getUniqueId())) {
+        if (pilotInventoryManager.isControlItem(event.getMainHandItem())
+                || pilotInventoryManager.isControlItem(event.getOffHandItem())) {
             event.setCancelled(true);
         }
     }
