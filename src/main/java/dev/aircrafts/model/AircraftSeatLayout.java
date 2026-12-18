@@ -27,21 +27,21 @@ public final class AircraftSeatLayout {
     /** Effective scale multiplier baked into model display.fixed.scale ([1.5, 1.5, 1.5]). */
     public static final float FIXED_DISPLAY_SCALE_MULTIPLIER = 1.5f;
 
-    /** Pilot seat centered inside the cockpit behind the glass dashboard (model Z=22.0, Y=4.5 -> eyes Y=6.93). */
-    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.95f, 7.88f);
+    /** Pilot seat centered inside the cockpit behind the glass dashboard (eyes at model Y≈7.8, center of windshield). */
+    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.25f, 7.88f);
 
-    /** 10 passenger seats arranged in 5 rows x 2 sides aligned with the 5 sculpted leather seat rows & windows. */
+    /** 10 passenger seats arranged in 5 rows x 2 sides aligned with the 5 sculpted leather seat rows & oval windows. */
     public static final List<SeatSpec> PASSENGER_SEATS = List.of(
-            new SeatSpec("1A",  1.30f, -2.15f,  4.87f),
-            new SeatSpec("1B", -1.30f, -2.15f,  4.87f),
-            new SeatSpec("2A",  1.30f, -2.15f,  2.62f),
-            new SeatSpec("2B", -1.30f, -2.15f,  2.62f),
-            new SeatSpec("3A",  1.30f, -2.15f,  0.37f),
-            new SeatSpec("3B", -1.30f, -2.15f,  0.37f),
-            new SeatSpec("4A",  1.30f, -2.15f, -1.88f),
-            new SeatSpec("4B", -1.30f, -2.15f, -1.88f),
-            new SeatSpec("5A",  1.30f, -2.15f, -4.13f),
-            new SeatSpec("5B", -1.30f, -2.15f, -4.13f)
+            new SeatSpec("1A",  1.30f, -1.65f,  4.87f),
+            new SeatSpec("1B", -1.30f, -1.65f,  4.87f),
+            new SeatSpec("2A",  1.30f, -1.65f,  2.62f),
+            new SeatSpec("2B", -1.30f, -1.65f,  2.62f),
+            new SeatSpec("3A",  1.30f, -1.65f,  0.37f),
+            new SeatSpec("3B", -1.30f, -1.65f,  0.37f),
+            new SeatSpec("4A",  1.30f, -1.65f, -1.88f),
+            new SeatSpec("4B", -1.30f, -1.65f, -1.88f),
+            new SeatSpec("5A",  1.30f, -1.65f, -4.13f),
+            new SeatSpec("5B", -1.30f, -1.65f, -4.13f)
     );
 
     /** Local offset of the Cockpit Area click hitbox (nose / front door). */
