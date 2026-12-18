@@ -936,7 +936,15 @@ public final class AircraftManager {
 
         ac.setPreviousVelocityBpt(ac.getVelocityBpt());
         ac.setVelocityBpt(vel);
-        ac.setPosition(ac.getX() + vel.getX(), ac.getY() + vel.getY(), ac.getZ() + vel.getZ());
+        double nx = ac.getX() + vel.getX();
+        double nz = ac.getZ() + vel.getZ();
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            ac.getWorld().getChunkAtAsync(ncx, ncz);
+            return;
+        }
+        ac.setPosition(nx, ac.getY() + vel.getY(), nz);
         ac.setCurrentSpeedBps(vel.length() * FlightMath.TICKS_PER_SECOND);
 
         if (currentTick - ac.getPhaseStartTick() >= 30L) {

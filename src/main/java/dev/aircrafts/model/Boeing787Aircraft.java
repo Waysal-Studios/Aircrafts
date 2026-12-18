@@ -183,9 +183,11 @@ public final class Boeing787Aircraft {
             d.setTeleportDuration(1);
             d.setInterpolationDuration(1);
             d.setInterpolationDelay(0);
-            d.setViewRange(12.0f);
-            d.setDisplayWidth(24.0f);
-            d.setDisplayHeight(12.0f);
+            d.setViewRange(64.0f);
+            // 0x0 disables Minecraft Display client frustum culling (infinite AABB) so the 787
+            // NEVER disappears when pitching down, banking, or looking away from the center pivot!
+            d.setDisplayWidth(0.0f);
+            d.setDisplayHeight(0.0f);
             d.setShadowRadius(3.5f);
             d.setShadowStrength(0.45f);
             d.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
@@ -457,9 +459,9 @@ public final class Boeing787Aircraft {
                 d.setTeleportDuration(1);
                 d.setInterpolationDuration(1);
                 d.setInterpolationDelay(0);
-                d.setViewRange(12.0f);
-                d.setDisplayWidth(24.0f);
-                d.setDisplayHeight(12.0f);
+                d.setViewRange(64.0f);
+                d.setDisplayWidth(0.0f);
+                d.setDisplayHeight(0.0f);
                 d.setShadowRadius(3.5f);
                 d.setShadowStrength(0.45f);
                 d.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
