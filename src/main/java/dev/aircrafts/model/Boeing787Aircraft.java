@@ -172,10 +172,12 @@ public final class Boeing787Aircraft {
             d.setPersistent(false);
             d.setItemStack(createModelItemStack(landingGearDeployed));
             d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-            d.setTeleportDuration(1);
+            d.setTeleportDuration(2);
             d.setInterpolationDuration(2);
             d.setInterpolationDelay(0);
-            d.setViewRange(10.0f);
+            d.setViewRange(12.0f);
+            d.setDisplayWidth(24.0f);
+            d.setDisplayHeight(12.0f);
             d.setShadowRadius(3.5f);
             d.setShadowStrength(0.45f);
             d.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
@@ -387,6 +389,40 @@ public final class Boeing787Aircraft {
         if (entity != null && entity.isValid()) {
             entity.eject();
             entity.remove();
+        }
+    }
+
+    /**
+     * Automatically heals/respawns the visible ItemDisplay body (or seats/hitboxes) if a chunk
+     * unload/reload ever temporarily invalidated one of the entities during high-speed flight.
+     */
+    public void ensureEntitiesAlive(AircraftsPlugin plugin, AircraftsConfig config) {
+        if (!spawned || world == null) return;
+        int cx = ((int) Math.floor(x)) >> 4;
+        int cz = ((int) Math.floor(z)) >> 4;
+        if (!world.isChunkLoaded(cx, cz)) {
+            world.getChunkAtAsync(cx, cz);
+            return;
+        }
+        if (bodyDisplay == null || !bodyDisplay.isValid()) {
+            NamespacedKey idKey = plugin.getAircraftIdKey();
+            String idStr = aircraftId.toString();
+            Location baseLoc = new Location(world, x, y + config.getPivotHeightBlocks(), z, 0f, 0f);
+            this.bodyDisplay = world.spawn(baseLoc, ItemDisplay.class, d -> {
+                d.setPersistent(false);
+                d.setItemStack(createModelItemStack(landingGearDeployed));
+                d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
+                d.setTeleportDuration(2);
+                d.setInterpolationDuration(2);
+                d.setInterpolationDelay(0);
+                d.setViewRange(12.0f);
+                d.setDisplayWidth(24.0f);
+                d.setDisplayHeight(12.0f);
+                d.setShadowRadius(3.5f);
+                d.setShadowStrength(0.45f);
+                d.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
+            });
+            this.hasSyncedBodyOnce = false;
         }
     }
 

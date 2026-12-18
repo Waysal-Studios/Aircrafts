@@ -696,9 +696,16 @@ public final class AircraftManager {
         List<Boeing787Aircraft> snapshot = new ArrayList<>(aircraftById.values());
 
         for (Boeing787Aircraft ac : snapshot) {
-            if (!ac.isValid()) {
+            if (ac.getWorld() == null) {
                 aircraftById.remove(ac.getAircraftId());
                 continue;
+            }
+            if (!ac.isValid()) {
+                // Self-heal if a fast chunk transition temporarily invalidated the ItemDisplay
+                ac.ensureEntitiesAlive(plugin, config);
+                if (!ac.isValid()) {
+                    continue;
+                }
             }
 
             if (ac.isOccupied()) {
@@ -836,6 +843,12 @@ public final class AircraftManager {
         double stepBpt = nextSpeed / FlightMath.TICKS_PER_SECOND;
         double nx = ac.getX() + dir.getX() * stepBpt;
         double nz = ac.getZ() + dir.getZ() * stepBpt;
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            ac.getWorld().getChunkAtAsync(ncx, ncz);
+            return "LOADING CHUNK AHEAD...";
+        }
         Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
 
         // Wall / building impact check during high-speed takeoff roll
@@ -959,10 +972,16 @@ public final class AircraftManager {
         ac.setVelocityBpt(nextVel);
         ac.setCurrentSpeedBps(nextVel.length() * FlightMath.TICKS_PER_SECOND);
 
-        // Next 3D position
+        // Next 3D position (guard against teleporting into unloaded chunks at high jet speed!)
         double nx = ac.getX() + nextVel.getX();
         double ny = ac.getY() + nextVel.getY();
         double nz = ac.getZ() + nextVel.getZ();
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            ac.getWorld().getChunkAtAsync(ncx, ncz);
+            return RunwayAnalyzer.GpwsThreat.CLEAR;
+        }
         Location nextLoc = new Location(ac.getWorld(), nx, ny, nz, ac.getYaw(), ac.getPitch());
 
         // 1. Building / Wall collision check
@@ -1248,6 +1267,12 @@ public final class AircraftManager {
         double stepBpt = nextSpeed / FlightMath.TICKS_PER_SECOND;
         double nx = ac.getX() + dir.getX() * stepBpt;
         double nz = ac.getZ() + dir.getZ() * stepBpt;
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            ac.getWorld().getChunkAtAsync(ncx, ncz);
+            return "LOADING CHUNK AHEAD...";
+        }
         Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
 
         if (RunwayAnalyzer.hasImmediateObstacleAhead(probe, ac.getYaw())) {
