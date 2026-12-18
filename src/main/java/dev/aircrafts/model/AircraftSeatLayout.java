@@ -24,35 +24,38 @@ public final class AircraftSeatLayout {
 
     public record SeatSpec(String code, float localX, float localY, float localZ) {}
 
-    /** Pilot seat centered inside the cockpit behind the glass dashboard & transparent windshield. */
-    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.45f, 5.10f);
+    /** Effective scale multiplier baked into model display.fixed.scale ([1.5, 1.5, 1.5]). */
+    public static final float FIXED_DISPLAY_SCALE_MULTIPLIER = 1.5f;
 
-    /** 10 passenger seats arranged in 5 rows x 2 sides aligned with the 5 cabin windows per side. */
+    /** Pilot seat centered inside the cockpit behind the glass dashboard (model Z=22.0, Y=4.5 -> eyes Y=6.93). */
+    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.95f, 7.88f);
+
+    /** 10 passenger seats arranged in 5 rows x 2 sides aligned with the 5 sculpted leather seat rows & windows. */
     public static final List<SeatSpec> PASSENGER_SEATS = List.of(
-            new SeatSpec("1A",  0.85f, -1.45f,  3.25f),
-            new SeatSpec("1B", -0.85f, -1.45f,  3.25f),
-            new SeatSpec("2A",  0.85f, -1.45f,  1.75f),
-            new SeatSpec("2B", -0.85f, -1.45f,  1.75f),
-            new SeatSpec("3A",  0.85f, -1.45f,  0.25f),
-            new SeatSpec("3B", -0.85f, -1.45f,  0.25f),
-            new SeatSpec("4A",  0.85f, -1.45f, -1.25f),
-            new SeatSpec("4B", -0.85f, -1.45f, -1.25f),
-            new SeatSpec("5A",  0.85f, -1.45f, -2.75f),
-            new SeatSpec("5B", -0.85f, -1.45f, -2.75f)
+            new SeatSpec("1A",  1.30f, -2.15f,  4.87f),
+            new SeatSpec("1B", -1.30f, -2.15f,  4.87f),
+            new SeatSpec("2A",  1.30f, -2.15f,  2.62f),
+            new SeatSpec("2B", -1.30f, -2.15f,  2.62f),
+            new SeatSpec("3A",  1.30f, -2.15f,  0.37f),
+            new SeatSpec("3B", -1.30f, -2.15f,  0.37f),
+            new SeatSpec("4A",  1.30f, -2.15f, -1.88f),
+            new SeatSpec("4B", -1.30f, -2.15f, -1.88f),
+            new SeatSpec("5A",  1.30f, -2.15f, -4.13f),
+            new SeatSpec("5B", -1.30f, -2.15f, -4.13f)
     );
 
     /** Local offset of the Cockpit Area click hitbox (nose / front door). */
-    public static final Vector3f COCKPIT_HITBOX_OFFSET = new Vector3f(0.0f, -2.4f, 5.6f);
+    public static final Vector3f COCKPIT_HITBOX_OFFSET = new Vector3f(0.0f, -3.5f, 8.2f);
 
     /** Local offset of the Passenger Cabin click hitbox (mid-fuselage). */
-    public static final Vector3f CABIN_HITBOX_OFFSET = new Vector3f(0.0f, -2.4f, 0.25f);
+    public static final Vector3f CABIN_HITBOX_OFFSET = new Vector3f(0.0f, -3.5f, 0.5f);
 
     /** Local offset of the floating status banner shown while parked. */
-    public static final Vector3f PARKED_LABEL_OFFSET = new Vector3f(0.0f, 2.2f, 5.5f);
+    public static final Vector3f PARKED_LABEL_OFFSET = new Vector3f(0.0f, 3.0f, 8.0f);
 
     /** Left & right GEnx turbofan engine exhaust offsets for jet contrail / thrust particles. */
-    public static final Vector3f LEFT_ENGINE_EXHAUST_OFFSET = new Vector3f(3.0f, -1.85f, -0.5f);
-    public static final Vector3f RIGHT_ENGINE_EXHAUST_OFFSET = new Vector3f(-3.0f, -1.85f, -0.5f);
+    public static final Vector3f LEFT_ENGINE_EXHAUST_OFFSET = new Vector3f(4.5f, -2.8f, -1.35f);
+    public static final Vector3f RIGHT_ENGINE_EXHAUST_OFFSET = new Vector3f(-4.5f, -2.8f, -1.35f);
 
     private AircraftSeatLayout() {}
 

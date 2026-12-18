@@ -159,13 +159,21 @@ public final class Boeing787Aircraft {
      * Spawns the 3D Boeing 787 ItemDisplay, 1 cockpit seat, 10 passenger seats,
      * and the Cockpit + Cabin clickable Interaction hitboxes.
      */
+    /**
+     * Exact vertical pivot height (blocks above wheel bottom at model Y=0) matching
+     * {@code modelScale * FIXED_DISPLAY_SCALE_MULTIPLIER * 0.5} (4.5 blocks at scale 6.0 x 1.5).
+     */
+    public static double computePivotHeight(AircraftsConfig config) {
+        return config.getModelScale() * AircraftSeatLayout.FIXED_DISPLAY_SCALE_MULTIPLIER * 0.5;
+    }
+
     public void spawnEntities(AircraftsPlugin plugin, AircraftsConfig config) {
         if (spawned || world == null) return;
 
         NamespacedKey idKey = plugin.getAircraftIdKey();
         NamespacedKey roleKey = plugin.getAircraftRoleKey();
         String idStr = aircraftId.toString();
-        Location baseLoc = new Location(world, x, y + config.getPivotHeightBlocks(), z, 0f, 0f);
+        Location baseLoc = new Location(world, x, y + computePivotHeight(config), z, 0f, 0f);
 
         // 1. 3D Boeing 787 Body (ItemDisplay)
         this.bodyDisplay = world.spawn(baseLoc, ItemDisplay.class, d -> {
@@ -254,7 +262,7 @@ public final class Boeing787Aircraft {
     public void syncEntities(AircraftsConfig config) {
         if (!spawned || world == null) return;
 
-        double pivotY = y + config.getPivotHeightBlocks();
+        double pivotY = y + computePivotHeight(config);
         Quaternionf rot = AircraftSeatLayout.buildRotation(yaw, pitch, roll);
         float scale = config.getModelScale();
 
@@ -412,7 +420,7 @@ public final class Boeing787Aircraft {
         if (bodyDisplay == null || !bodyDisplay.isValid()) {
             NamespacedKey idKey = plugin.getAircraftIdKey();
             String idStr = aircraftId.toString();
-            Location baseLoc = new Location(world, x, y + config.getPivotHeightBlocks(), z, 0f, 0f);
+            Location baseLoc = new Location(world, x, y + computePivotHeight(config), z, 0f, 0f);
             this.bodyDisplay = world.spawn(baseLoc, ItemDisplay.class, d -> {
                 d.setPersistent(false);
                 d.setItemStack(createModelItemStack(landingGearDeployed));
@@ -550,7 +558,7 @@ public final class Boeing787Aircraft {
     }
 
     public Location getPivotLocation(AircraftsConfig config) {
-        return new Location(world, x, y + config.getPivotHeightBlocks(), z, yaw, pitch);
+        return new Location(world, x, y + computePivotHeight(config), z, yaw, pitch);
     }
 
     public Location getSafeExitLocation() {
