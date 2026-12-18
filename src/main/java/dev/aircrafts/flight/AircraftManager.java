@@ -720,18 +720,13 @@ public final class AircraftManager {
                     }
                 }
             } else {
-                // During flight, ONLY require core entities (cockpitSeat + mounted bodyDisplay) so
+                // During flight, ONLY require core entities (cockpitSeat + bodyDisplay) so
                 // parked hitboxes/labels never interrupt or stop flight!
                 if (!ac.areFlightCoreEntitiesValid()) {
                     ac.ensureEntitiesAlive(plugin, config);
                     if (!ac.areFlightCoreEntitiesValid()) {
                         continue;
                     }
-                }
-                // Pre-fetch chunks ahead along flight direction every 2 ticks so high-speed
-                // jet flight (85-110 b/s) stays silky smooth without hitting unloaded chunk walls!
-                if (currentTick % 2L == 0L) {
-                    prefetchChunksAhead(ac);
                 }
             }
 
@@ -1500,24 +1495,6 @@ public final class AircraftManager {
 
         world.spawnParticle(p, ac.getX() + left.x, pivotY + left.y, ac.getZ() + left.z, 1, 0.08, 0.08, 0.08, 0.01);
         world.spawnParticle(p, ac.getX() + right.x, pivotY + right.y, ac.getZ() + right.z, 1, 0.08, 0.08, 0.08, 0.01);
-    }
-
-    private static void prefetchChunksAhead(Boeing787Aircraft ac) {
-        World world = ac.getWorld();
-        if (world == null) return;
-        Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw());
-        Vector right = FlightMath.horizontalDirectionFromYaw(ac.getYaw() + 90f);
-        for (int distBlocks : new int[]{16, 32, 64, 96, 128}) {
-            double bx = ac.getX() + dir.getX() * distBlocks;
-            double bz = ac.getZ() + dir.getZ() * distBlocks;
-            for (int lat : new int[]{-16, 0, 16}) {
-                int cx = ((int) Math.floor(bx + right.getX() * lat)) >> 4;
-                int cz = ((int) Math.floor(bz + right.getZ() * lat)) >> 4;
-                if (!world.isChunkLoaded(cx, cz)) {
-                    world.getChunkAtAsync(cx, cz);
-                }
-            }
-        }
     }
 
     private static Vector directionFromYawPitch(float yawDeg, float pitchDeg) {

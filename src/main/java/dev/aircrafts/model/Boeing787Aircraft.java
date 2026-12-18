@@ -163,11 +163,8 @@ public final class Boeing787Aircraft {
      * {@code modelScale * FIXED_DISPLAY_SCALE_MULTIPLIER * 0.5} (4.5 blocks at scale 6.0 x 1.5).
      */
     public static double computePivotHeight(AircraftsConfig config) {
-        return config.getModelScale() * AircraftSeatLayout.FIXED_DISPLAY_SCALE_MULTIPLIER * 0.5;
+        return config.getPivotHeightBlocks();
     }
-
-    /** Vertical anchor offset below ground Y so the 64x56 culling AABB always encloses nose, wheels, wings & cockpit. */
-    private static final double BODY_ANCHOR_Y_OFFSET = -4.0;
 
     public void spawnEntities(AircraftsPlugin plugin, AircraftsConfig config) {
         if (spawned || world == null) return;
@@ -175,15 +172,14 @@ public final class Boeing787Aircraft {
         NamespacedKey idKey = plugin.getAircraftIdKey();
         NamespacedKey roleKey = plugin.getAircraftRoleKey();
         String idStr = aircraftId.toString();
-        double pivotHeight = computePivotHeight(config);
-        double pivotY = y + pivotHeight;
+        double pivotY = y + computePivotHeight(config);
         Quaternionf rot = AircraftSeatLayout.buildRotation(yaw, pitch, roll);
         float scale = config.getModelScale();
 
-        // Spawn every entity DIRECTLY at its rotated target location (zero tick-0 teleport glitch!)
-        Location bodyLoc = new Location(world, x, y + BODY_ANCHOR_Y_OFFSET, z, 0f, 0f);
+        // Spawn every entity directly at its rotated target location
+        Location bodyLoc = new Location(world, x, pivotY, z, 0f, 0f);
         this.bodyDisplay = spawnBodyDisplayEntity(world, bodyLoc, idKey, idStr, landingGearDeployed,
-                buildBodyTransformation(rot, scale, pivotHeight));
+                buildBodyTransformation(rot, scale));
 
         Vector3f pilotOff = AircraftSeatLayout.rotateLocal(rot,
                 AircraftSeatLayout.PILOT_SEAT.localX(),
@@ -205,7 +201,7 @@ public final class Boeing787Aircraft {
                 AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.z);
         this.cockpitHitbox = spawnHitboxEntity(world,
                 new Location(world, x + cHitOff.x, pivotY + cHitOff.y, z + cHitOff.z, 0f, 0f),
-                idKey, idStr, roleKey, ROLE_COCKPIT, 5.0f, 5.0f);
+                idKey, idStr, roleKey, ROLE_COCKPIT, 4.2f, 4.2f);
 
         Vector3f cabHitOff = AircraftSeatLayout.rotateLocal(rot,
                 AircraftSeatLayout.CABIN_HITBOX_OFFSET.x,
@@ -213,7 +209,7 @@ public final class Boeing787Aircraft {
                 AircraftSeatLayout.CABIN_HITBOX_OFFSET.z);
         this.cabinHitbox = spawnHitboxEntity(world,
                 new Location(world, x + cabHitOff.x, pivotY + cabHitOff.y, z + cabHitOff.z, 0f, 0f),
-                idKey, idStr, roleKey, ROLE_CABIN, 5.5f, 5.0f);
+                idKey, idStr, roleKey, ROLE_CABIN, 4.8f, 4.2f);
 
         Vector3f lblOff = AircraftSeatLayout.rotateLocal(rot,
                 AircraftSeatLayout.PARKED_LABEL_OFFSET.x,
@@ -235,13 +231,13 @@ public final class Boeing787Aircraft {
         updateParkedLabel(config);
     }
 
-    private static Transformation buildBodyTransformation(Quaternionf rot, float scale, double pivotHeight) {
+    private static Transformation buildBodyTransformation(Quaternionf rot, float scale) {
         Quaternionf leftRot = new Quaternionf(rot);
         if (leftRot.w < 0.0f) {
             leftRot.mul(-1.0f);
         }
         return new Transformation(
-                new Vector3f(0.0f, (float) (pivotHeight - BODY_ANCHOR_Y_OFFSET), 0.0f),
+                new Vector3f(0.0f, 0.0f, 0.0f),
                 leftRot,
                 new Vector3f(scale, scale, scale),
                 new Quaternionf()
@@ -256,14 +252,9 @@ public final class Boeing787Aircraft {
             d.setItemStack(createModelItemStack(gearDeployed));
             d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
             d.setTeleportDuration(1);
-            // Keep interpolationDuration=0 to avoid Mojang MC-295859 teleport+transform desync vanishing!
-            d.setInterpolationDuration(0);
+            d.setInterpolationDuration(2);
             d.setInterpolationDelay(0);
-            d.setViewRange(64.0f);
-            // Explicit large 64x56 culling AABB (never 0x0!) so Vanilla, Sodium, Iris & EntityCulling
-            // ALWAYS keep the pilot camera and entire Boeing 787 strictly inside the render bounds!
-            d.setDisplayWidth(64.0f);
-            d.setDisplayHeight(56.0f);
+            d.setViewRange(10.0f);
             d.setShadowRadius(3.5f);
             d.setShadowStrength(0.45f);
             d.setTransformation(initialTransform);
@@ -302,9 +293,7 @@ public final class Boeing787Aircraft {
             td.text(Component.empty());
             td.setBackgroundColor(Color.fromARGB(0, 0, 0, 0));
             td.setTeleportDuration(1);
-            td.setViewRange(64.0f);
-            td.setDisplayWidth(2.0f);
-            td.setDisplayHeight(2.0f);
+            td.setViewRange(0.0f);
             td.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
         });
     }
@@ -341,18 +330,18 @@ public final class Boeing787Aircraft {
                 || Math.abs(scale - lastBodyScale) > 1e-4f;
         boolean movedOrTurned = posChanged || rotChanged;
 
-        // 1. Update standalone 3D Boeing 787 bodyDisplay (NOT nested on cockpitSeat -> avoids MC-260534!)
+        // 1. Update standalone 3D Boeing 787 bodyDisplay (original v2.0.0 clean behavior)
         if (bodyDisplay != null && bodyDisplay.isValid()) {
             if (posChanged) {
-                bodyDisplay.teleport(new Location(world, x, y + BODY_ANCHOR_Y_OFFSET, z, 0f, 0f));
+                bodyDisplay.teleport(new Location(world, x, pivotY, z, 0f, 0f));
                 lastBodyX = x;
                 lastBodyY = pivotY;
                 lastBodyZ = z;
             }
             if (rotChanged) {
                 bodyDisplay.setInterpolationDelay(0);
-                bodyDisplay.setInterpolationDuration(0);
-                bodyDisplay.setTransformation(buildBodyTransformation(rot, scale, pivotHeight));
+                bodyDisplay.setInterpolationDuration(hasSyncedBodyOnce ? 2 : 0);
+                bodyDisplay.setTransformation(buildBodyTransformation(rot, scale));
                 lastBodyYaw = yaw;
                 lastBodyPitch = pitch;
                 lastBodyRoll = roll;
@@ -543,9 +532,9 @@ public final class Boeing787Aircraft {
             healedAny = true;
         }
         if (bodyDisplay == null || !bodyDisplay.isValid()) {
-            Location bodyLoc = new Location(world, x, y + BODY_ANCHOR_Y_OFFSET, z, 0f, 0f);
+            Location bodyLoc = new Location(world, x, pivotY, z, 0f, 0f);
             this.bodyDisplay = spawnBodyDisplayEntity(world, bodyLoc, idKey, idStr, landingGearDeployed,
-                    buildBodyTransformation(rot, scale, pivotHeight));
+                    buildBodyTransformation(rot, scale));
             healedAny = true;
         }
 
@@ -567,7 +556,7 @@ public final class Boeing787Aircraft {
                         AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.z);
                 this.cockpitHitbox = spawnHitboxEntity(world,
                         new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f),
-                        idKey, idStr, roleKey, ROLE_COCKPIT, 5.0f, 5.0f);
+                        idKey, idStr, roleKey, ROLE_COCKPIT, 4.2f, 4.2f);
                 healedAny = true;
             }
             if (cabinHitbox == null || !cabinHitbox.isValid()) {
@@ -577,7 +566,7 @@ public final class Boeing787Aircraft {
                         AircraftSeatLayout.CABIN_HITBOX_OFFSET.z);
                 this.cabinHitbox = spawnHitboxEntity(world,
                         new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f),
-                        idKey, idStr, roleKey, ROLE_CABIN, 5.5f, 5.0f);
+                        idKey, idStr, roleKey, ROLE_CABIN, 4.8f, 4.2f);
                 healedAny = true;
             }
             if (parkedLabel == null || !parkedLabel.isValid()) {
