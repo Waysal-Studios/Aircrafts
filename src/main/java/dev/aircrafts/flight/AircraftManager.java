@@ -819,9 +819,16 @@ public final class AircraftManager {
         boolean braking = ac.isAirbrakeActive() || ac.getThrottlePercent() <= 10.0;
         boolean accelerating = !braking && (ac.isAutoTakeoffActive() || ac.getThrottlePercent() >= 50.0);
 
+        double effectiveTakeoffAccel = config.isTakeoffAutoScaleAccel()
+                ? FlightMath.computeTakeoffAccelerationForDistance(
+                        config.getTakeoffInitialSpeedBps(),
+                        config.getTakeoffLiftoffSpeedBps(),
+                        config.getTakeoffMinRunwayDistance())
+                : config.getTakeoffAccelBps2();
+
         double nextSpeed = FlightMath.updateTakeoffSpeed(
                 ac.getCurrentSpeedBps(), accelerating, braking,
-                config.getTakeoffAccelBps2(), config.getTakeoffCoastDecelBps2(),
+                effectiveTakeoffAccel, config.getTakeoffCoastDecelBps2(),
                 config.getTakeoffLiftoffSpeedBps(), FlightMath.TICK_DT);
         ac.setCurrentSpeedBps(nextSpeed);
 

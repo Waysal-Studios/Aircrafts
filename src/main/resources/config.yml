@@ -27,6 +27,9 @@ aircraft:
 takeoff:
   initial-speed-bps: 5.0
   liftoff-speed-bps: 52.0
+  # When true, automatically tunes takeoff acceleration so liftoff speed (VR) is reached right at min-runway-distance!
+  auto-scale-acceleration: true
+  # Manual acceleration (blocks/sec^2), used only when auto-scale-acceleration is false
   acceleration-bps2: 0.92
   coast-deceleration-bps2: 4.5
   min-runway-distance: 1500.0

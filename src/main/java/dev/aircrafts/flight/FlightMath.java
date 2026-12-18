@@ -129,6 +129,21 @@ public final class FlightMath {
     }
 
     /**
+     * Computes the exact takeoff acceleration (blocks/sec^2) needed so an aircraft rolling from
+     * {@code initialSpeedBps} reaches {@code liftoffSpeedBps} right at {@code minRunwayDistance} blocks,
+     * accounting for the realistic thrust taper curve in {@link #updateTakeoffSpeed}.
+     */
+    public static double computeTakeoffAccelerationForDistance(
+            double initialSpeedBps, double liftoffSpeedBps, double minRunwayDistance) {
+        double v0 = Math.max(0.0, initialSpeedBps);
+        double vR = Math.max(v0 + 1.0, liftoffSpeedBps);
+        double dist = Math.max(20.0, minRunwayDistance);
+        // Weighted average of (1.15 - 0.30 * ratio) across velocity^2 is ~0.95
+        double baseAccel = ((vR * vR) - (v0 * v0)) / (2.0 * dist);
+        return Math.max(0.05, baseAccel / 0.95);
+    }
+
+    /**
      * Checks whether the aircraft has reached both liftoff speed (VR) and minimum straight runway length.
      */
     public static boolean isTakeoffReady(double currentSpeedBps, double liftoffSpeedBps,

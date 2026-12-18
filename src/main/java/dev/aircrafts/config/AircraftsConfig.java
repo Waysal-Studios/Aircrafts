@@ -26,6 +26,7 @@ public final class AircraftsConfig {
     // Takeoff settings
     private final double takeoffInitialSpeedBps;
     private final double takeoffLiftoffSpeedBps;
+    private final boolean takeoffAutoScaleAccel;
     private final double takeoffAccelBps2;
     private final double takeoffCoastDecelBps2;
     private final double takeoffMinRunwayDistance;
@@ -132,6 +133,7 @@ public final class AircraftsConfig {
 
         this.takeoffInitialSpeedBps = Math.max(1.0, cfg.getDouble("takeoff.initial-speed-bps", 5.0));
         this.takeoffLiftoffSpeedBps = Math.max(10.0, cfg.getDouble("takeoff.liftoff-speed-bps", 52.0));
+        this.takeoffAutoScaleAccel = cfg.getBoolean("takeoff.auto-scale-acceleration", true);
         this.takeoffAccelBps2 = Math.max(0.05, cfg.getDouble("takeoff.acceleration-bps2", 0.92));
         this.takeoffCoastDecelBps2 = Math.max(0.5, cfg.getDouble("takeoff.coast-deceleration-bps2", 4.5));
         this.takeoffMinRunwayDistance = Math.max(20.0, cfg.getDouble("takeoff.min-runway-distance", 1500.0));
@@ -240,6 +242,7 @@ public final class AircraftsConfig {
 
     public double getTakeoffInitialSpeedBps() { return takeoffInitialSpeedBps; }
     public double getTakeoffLiftoffSpeedBps() { return takeoffLiftoffSpeedBps; }
+    public boolean isTakeoffAutoScaleAccel() { return takeoffAutoScaleAccel; }
     public double getTakeoffAccelBps2() { return takeoffAccelBps2; }
     public double getTakeoffCoastDecelBps2() { return takeoffCoastDecelBps2; }
     public double getTakeoffMinRunwayDistance() { return takeoffMinRunwayDistance; }

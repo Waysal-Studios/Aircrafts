@@ -253,4 +253,21 @@ class AircraftsTest {
             Files.deleteIfExists(tmp);
         }
     }
+
+    @Test
+    void autoScaledTakeoffAccelerationLiftsOffAtConfiguredDistance() {
+        double targetDist = 1200.0;
+        double v = 5.0;
+        double vR = 52.0;
+        double accel = FlightMath.computeTakeoffAccelerationForDistance(v, vR, targetDist);
+        double dist = 0.0;
+        int ticks = 0;
+        while (!FlightMath.isTakeoffReady(v, vR, dist, targetDist) && ticks < 5000) {
+            v = FlightMath.updateTakeoffSpeed(v, true, false, accel, 4.5, vR, FlightMath.TICK_DT);
+            dist += v * FlightMath.TICK_DT;
+            ticks++;
+        }
+        assertTrue(FlightMath.isTakeoffReady(v, vR, dist, targetDist), "Should reach liftoff");
+        assertEquals(targetDist, dist, 15.0, "Liftoff should occur right at configured 1200 blocks");
+    }
 }
