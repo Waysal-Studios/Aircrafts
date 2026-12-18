@@ -206,6 +206,9 @@ public final class RunwayAnalyzer {
         if (world == null) return 0.0;
         int bx = loc.getBlockX();
         int bz = loc.getBlockZ();
+        if (!world.isChunkLoaded(bx >> 4, bz >> 4)) {
+            return maxSearch;
+        }
         int startY = (int) Math.floor(loc.getY());
         int minY = Math.max(world.getMinHeight(), (int) Math.floor(loc.getY() - maxSearch));
 
@@ -353,6 +356,9 @@ public final class RunwayAnalyzer {
         double maxVertSearch = lowAltBlocks + lavaExtraBlocks;
         int bx = loc.getBlockX();
         int bz = loc.getBlockZ();
+        if (!world.isChunkLoaded(bx >> 4, bz >> 4)) {
+            return GpwsThreat.CLEAR;
+        }
         int startY = (int) Math.floor(loc.getY());
         int minY = Math.max(world.getMinHeight(), (int) Math.floor(loc.getY() - maxVertSearch));
 

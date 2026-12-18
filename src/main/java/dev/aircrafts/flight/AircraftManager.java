@@ -710,11 +710,26 @@ public final class AircraftManager {
                 aircraftById.remove(ac.getAircraftId());
                 continue;
             }
-            if (!ac.areAllEntitiesValid()) {
-                // Self-heal ALL 15 aircraft entities if chunk unload/reload removed non-persistent entities
-                ac.ensureEntitiesAlive(plugin, config);
+            if (ac.getPhase() == FlightPhase.PARKED) {
                 if (!ac.areAllEntitiesValid()) {
-                    continue;
+                    ac.ensureEntitiesAlive(plugin, config);
+                    if (!ac.areFlightCoreEntitiesValid()) {
+                        continue;
+                    }
+                }
+            } else {
+                // During flight, ONLY require core entities (cockpitSeat + mounted bodyDisplay) so
+                // parked hitboxes/labels never interrupt or stop flight!
+                if (!ac.areFlightCoreEntitiesValid()) {
+                    ac.ensureEntitiesAlive(plugin, config);
+                    if (!ac.areFlightCoreEntitiesValid()) {
+                        continue;
+                    }
+                }
+                // Pre-fetch chunks ahead along flight direction every 2 ticks so high-speed
+                // jet flight (85-110 b/s) stays silky smooth without hitting unloaded chunk walls!
+                if (currentTick % 2L == 0L) {
+                    prefetchChunksAhead(ac);
                 }
             }
 
@@ -936,15 +951,7 @@ public final class AircraftManager {
 
         ac.setPreviousVelocityBpt(ac.getVelocityBpt());
         ac.setVelocityBpt(vel);
-        double nx = ac.getX() + vel.getX();
-        double nz = ac.getZ() + vel.getZ();
-        int ncx = ((int) Math.floor(nx)) >> 4;
-        int ncz = ((int) Math.floor(nz)) >> 4;
-        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
-            ac.getWorld().getChunkAtAsync(ncx, ncz);
-            return;
-        }
-        ac.setPosition(nx, ac.getY() + vel.getY(), nz);
+        ac.setPosition(ac.getX() + vel.getX(), ac.getY() + vel.getY(), ac.getZ() + vel.getZ());
         ac.setCurrentSpeedBps(vel.length() * FlightMath.TICKS_PER_SECOND);
 
         if (currentTick - ac.getPhaseStartTick() >= 30L) {
@@ -990,16 +997,10 @@ public final class AircraftManager {
         ac.setVelocityBpt(nextVel);
         ac.setCurrentSpeedBps(nextVel.length() * FlightMath.TICKS_PER_SECOND);
 
-        // Next 3D position (guard against teleporting into unloaded chunks at high jet speed!)
+        // Next 3D position — never stop dead in mid-air; pre-fetched chunks keep ahead loaded!
         double nx = ac.getX() + nextVel.getX();
         double ny = ac.getY() + nextVel.getY();
         double nz = ac.getZ() + nextVel.getZ();
-        int ncx = ((int) Math.floor(nx)) >> 4;
-        int ncz = ((int) Math.floor(nz)) >> 4;
-        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
-            ac.getWorld().getChunkAtAsync(ncx, ncz);
-            return RunwayAnalyzer.GpwsThreat.CLEAR;
-        }
         Location nextLoc = new Location(ac.getWorld(), nx, ny, nz, ac.getYaw(), ac.getPitch());
 
         // 1. Building / Wall collision check
@@ -1010,22 +1011,27 @@ public final class AircraftManager {
             return RunwayAnalyzer.GpwsThreat.CLEAR;
         }
 
-        // 2. Ground / Water / Touchdown check
-        RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(nextLoc, config);
-        double agl = RunwayAnalyzer.heightAboveGround(nextLoc, 4.0);
-        if (ny <= surf.surfaceY() + 0.15 && agl <= 0.35) {
-            double descentBps = Math.max(0.0, -nextVel.getY() * FlightMath.TICKS_PER_SECOND);
-            // Check water / lava / hard crash vs safe runway touchdown
-            if (!surf.validRunwaySurface() || descentBps > config.getLandingMaxSafeDescentBps()) {
-                triggerCrashExplosion(ac, config,
-                        !surf.validRunwaySurface() ? ("Impact on " + surf.failureReason()) : "Hard Crash Landing",
-                        Math.max(ac.getCurrentSpeedBps(), descentBps * 2.0));
+        // 2. Ground / Water / Touchdown check (only inspect when chunk is loaded — never stall cruise!)
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        double agl = 100.0;
+        if (ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(nextLoc, config);
+            agl = RunwayAnalyzer.heightAboveGround(nextLoc, 4.0);
+            if (ny <= surf.surfaceY() + 0.15 && agl <= 0.35) {
+                double descentBps = Math.max(0.0, -nextVel.getY() * FlightMath.TICKS_PER_SECOND);
+                // Check water / lava / hard crash vs safe runway touchdown
+                if (!surf.validRunwaySurface() || descentBps > config.getLandingMaxSafeDescentBps()) {
+                    triggerCrashExplosion(ac, config,
+                            !surf.validRunwaySurface() ? ("Impact on " + surf.failureReason()) : "Hard Crash Landing",
+                            Math.max(ac.getCurrentSpeedBps(), descentBps * 2.0));
+                    return RunwayAnalyzer.GpwsThreat.CLEAR;
+                }
+
+                // Safe runway touchdown -> enter ~1750m Landing Rollout!
+                beginLandingRollout(ac, config, surf.surfaceY(), horizSpeedBps);
                 return RunwayAnalyzer.GpwsThreat.CLEAR;
             }
-
-            // Safe runway touchdown -> enter ~1750m Landing Rollout!
-            beginLandingRollout(ac, config, surf.surfaceY(), horizSpeedBps);
-            return RunwayAnalyzer.GpwsThreat.CLEAR;
         }
 
         // Deploy landing gear automatically when low & in approach
@@ -1492,6 +1498,19 @@ public final class AircraftManager {
 
         world.spawnParticle(p, ac.getX() + left.x, pivotY + left.y, ac.getZ() + left.z, 1, 0.08, 0.08, 0.08, 0.01);
         world.spawnParticle(p, ac.getX() + right.x, pivotY + right.y, ac.getZ() + right.z, 1, 0.08, 0.08, 0.08, 0.01);
+    }
+
+    private static void prefetchChunksAhead(Boeing787Aircraft ac) {
+        World world = ac.getWorld();
+        if (world == null) return;
+        Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw());
+        for (int distBlocks : new int[]{16, 32, 48, 64, 96, 128}) {
+            int cx = ((int) Math.floor(ac.getX() + dir.getX() * distBlocks)) >> 4;
+            int cz = ((int) Math.floor(ac.getZ() + dir.getZ() * distBlocks)) >> 4;
+            if (!world.isChunkLoaded(cx, cz)) {
+                world.getChunkAtAsync(cx, cz);
+            }
+        }
     }
 
     private static Vector directionFromYawPitch(float yawDeg, float pitchDeg) {
