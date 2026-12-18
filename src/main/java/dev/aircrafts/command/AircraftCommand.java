@@ -133,8 +133,10 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
                 }
             }
             case "exit", "leave", "disembark" -> {
-                if (!aircraftManager.exitAircraft(player, true)) {
+                if (aircraftManager.getAircraftForPlayer(player) == null) {
                     player.sendMessage(Component.text("[Aircrafts] You are not inside an aircraft.", NamedTextColor.GRAY));
+                } else {
+                    aircraftManager.exitAircraft(player, false);
                 }
             }
             case "takeoff" -> aircraftManager.startTakeoffRoll(player);
@@ -248,15 +250,6 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleRunwaysManage(Player player, String[] args) {
-        if (args.length >= 2 && (args[1].equalsIgnoreCase("import") || args[1].equalsIgnoreCase("sync"))) {
-            int imported = runwayRegistry.importFromLegacyElytraFly();
-            player.sendMessage(Component.text("[Runways] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                    .append(Component.text(imported > 0
-                            ? ("Imported " + imported + " runway(s) from ElytraFly into plugins/Aircrafts/runways.yml!")
-                            : ("Runways up to date in plugins/Aircrafts/runways.yml (" + runwayRegistry.getAllRunways().size() + " total)."),
-                            NamedTextColor.GREEN)));
-            return;
-        }
         if (args.length >= 3 && args[1].equalsIgnoreCase("delete")) {
             boolean ok = runwayRegistry.deleteRunway(args[2]);
             player.sendMessage(Component.text(ok ? "[Runways] Deleted '" + args[2] + "'." : "[Runways] Not found.",
@@ -312,7 +305,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
                 case "oil" -> filterPrefix(args[1], List.of("16", "64", "256", "1000"));
                 case "remove", "delete", "despawn" -> filterPrefix(args[1], List.of("all"));
                 case "runway" -> filterPrefix(args[1], List.of("2000", "2500", "cancel"));
-                case "runways" -> filterPrefix(args[1], List.of("list", "import", "rename", "type", "delete"));
+                case "runways" -> filterPrefix(args[1], List.of("list", "rename", "type", "delete"));
                 case "gpws" -> filterPrefix(args[1], List.of("test", "push"));
                 case "autopilot", "ap" -> filterPrefix(args[1], List.of("toggle"));
                 default -> List.of();

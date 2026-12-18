@@ -34,13 +34,16 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Handles Boeing 787 Cockpit & Cabin Interaction clicks, pilot hotbar flight controls,
@@ -49,12 +52,15 @@ import java.util.UUID;
  */
 public final class AircraftListener implements Listener {
 
+    private static final long DOUBLE_SHIFT_WINDOW_MS = 2500L;
+
     private final AircraftsPlugin plugin;
     private final AircraftManager aircraftManager;
     private final PilotInventoryManager pilotInventoryManager;
     private final OilFuelManager oilFuelManager;
     private final CockpitMenu cockpitMenu;
     private final RunwayRegistry runwayRegistry;
+    private final Map<UUID, Long> lastShiftExitTapMs = new ConcurrentHashMap<>();
 
     public AircraftListener(AircraftsPlugin plugin, AircraftManager aircraftManager,
                             PilotInventoryManager pilotInventoryManager,
@@ -122,6 +128,7 @@ public final class AircraftListener implements Listener {
             if (plugin.getPluginConfig().isSoundsEnabled()) {
                 player.playSound(player.getLocation(), Sound.ITEM_BUCKET_EMPTY, 0.9f, 0.85f);
             }
+            aircraftManager.saveAllAircrafts();
             return;
         }
 
@@ -172,7 +179,7 @@ public final class AircraftListener implements Listener {
             case THROTTLE_DOWN -> aircraftManager.adjustThrottle(player, -10.0);
             case THROTTLE_UP -> aircraftManager.adjustThrottle(player, 10.0);
             case COCKPIT_MENU -> cockpitMenu.openCockpit(player);
-            case EXIT_COCKPIT -> aircraftManager.exitAircraft(player, true);
+            case EXIT_COCKPIT -> aircraftManager.exitAircraft(player, false);
         }
     }
 
@@ -219,25 +226,51 @@ public final class AircraftListener implements Listener {
         Boeing787Aircraft ac = aircraftManager.getAircraftForPlayer(player);
         if (ac == null || !ac.isSeatEntity(event.getDismounted())) return;
 
-        // Pilot holding Shift during landing rollout or airborne approach engages wheel brakes / airbrakes!
+        // 1. Pilot holding Shift during landing rollout or airborne engages wheel brakes / airbrakes!
         if (ac.isPilot(player) && (ac.getPhase() == FlightPhase.LANDING_ROLL || ac.getPhase() == FlightPhase.AIRBORNE)) {
             event.setCancelled(true);
             aircraftManager.recordShiftBrake(ac);
             return;
         }
 
-        // If moving fast or airborne, block accidental Shift dismount (use Slot 9 or /aircraft exit!)
-        if (ac.getPhase() != FlightPhase.PARKED && ac.getCurrentSpeedBps() > 4.0) {
+        // 2. Nobody (pilot OR passenger) is allowed to exit while flying or moving fast!
+        boolean flyingOrMoving = ac.getPhase() == FlightPhase.AIRBORNE
+                || ac.getPhase() == FlightPhase.ROTATING
+                || (ac.getPhase() != FlightPhase.PARKED && ac.getCurrentSpeedBps() > 4.0);
+        if (flyingOrMoving) {
             event.setCancelled(true);
             player.sendActionBar(Component.text(
                     ac.isPilot(player)
-                            ? "[Cockpit] Aircraft in motion! Use Slot 9 (Leave Cockpit) or /aircraft exit to leave."
-                            : "[Cabin] Fasten seatbelt! Use /aircraft exit to disembark.",
-                    NamedTextColor.YELLOW, TextDecoration.BOLD));
+                            ? "[Cockpit] Cannot exit while flying! Land and stop on a runway first."
+                            : "[Cabin] Fasten seatbelt! Cannot exit while aircraft is in flight.",
+                    NamedTextColor.RED, TextDecoration.BOLD));
             return;
         }
 
-        // Parked/stopped -> allow clean dismount and restore pilot inventory on next tick
+        // 3. Parked/stopped on ground: require TWO Shift clicks within 2.5 seconds for both Cockpit & Passenger!
+        long now = System.currentTimeMillis();
+        Long prevTap = lastShiftExitTapMs.get(player.getUniqueId());
+        if (prevTap != null && (now - prevTap) < 180L) {
+            // Debounce continuous hold from the first press so it requires a real 2nd Shift tap!
+            event.setCancelled(true);
+            return;
+        }
+        if (prevTap == null || (now - prevTap) > DOUBLE_SHIFT_WINDOW_MS) {
+            event.setCancelled(true);
+            lastShiftExitTapMs.put(player.getUniqueId(), now);
+            player.sendActionBar(Component.text(
+                    ac.isPilot(player)
+                            ? "[Cockpit] Press SHIFT again within 2.5s to leave cockpit!"
+                            : "[Cabin] Press SHIFT again within 2.5s to exit aircraft!",
+                    NamedTextColor.YELLOW, TextDecoration.BOLD));
+            if (plugin.getPluginConfig().isSoundsEnabled()) {
+                player.playSound(player.getLocation(), Sound.UI_BUTTON_CLICK, 0.5f, 1.2f);
+            }
+            return;
+        }
+
+        // 2nd Shift click confirmed -> allow clean dismount and restore pilot inventory!
+        lastShiftExitTapMs.remove(player.getUniqueId());
         boolean wasPilot = ac.isPilot(player);
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (!player.isInsideVehicle()) {
@@ -245,9 +278,17 @@ public final class AircraftListener implements Listener {
                 if (wasPilot && player.isOnline()) {
                     player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                             .append(Component.text("Exited cockpit — original inventory restored!", NamedTextColor.GREEN)));
+                } else if (player.isOnline()) {
+                    player.sendMessage(Component.text("[Cabin] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .append(Component.text("Disembarked from Boeing 787 " + ac.getCallsign() + ".", NamedTextColor.GREEN)));
                 }
             }
         });
+    }
+
+    @EventHandler
+    public void onWorldLoad(WorldLoadEvent event) {
+        aircraftManager.onWorldLoaded(event.getWorld());
     }
 
     @EventHandler
@@ -258,6 +299,7 @@ public final class AircraftListener implements Listener {
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
+        lastShiftExitTapMs.remove(event.getPlayer().getUniqueId());
         aircraftManager.handleForcedCleanup(event.getPlayer());
     }
 

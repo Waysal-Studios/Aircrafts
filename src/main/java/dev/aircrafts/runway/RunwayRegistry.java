@@ -63,58 +63,13 @@ public final class RunwayRegistry {
     }
 
     /**
-     * Resolves any legacy {@code plugins/ElytraFly/runways.yml} file for one-time migration import
-     * into Aircrafts' own {@code plugins/Aircrafts/runways.yml} folder.
-     */
-    public File resolveLegacyElytraFlyRunwaysFile() {
-        File pluginsDir = plugin.getDataFolder().getParentFile();
-        if (pluginsDir != null) {
-            File efFile = new File(new File(pluginsDir, "ElytraFly"), "runways.yml");
-            if (efFile.isFile()) {
-                return efFile;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Loads runways from {@code plugins/Aircrafts/runways.yml}, and automatically imports any
-     * missing runways from legacy {@code plugins/ElytraFly/runways.yml} into Aircrafts' own folder!
+     * Loads all saved runways from {@code plugins/Aircrafts/runways.yml}.
      */
     public void loadAll() {
         runways.clear();
         if (storageFile.exists()) {
             runways.putAll(readRunwaysFromFile(storageFile));
         }
-
-        int imported = importFromLegacyElytraFly();
-        if (imported > 0) {
-            plugin.getLogger().info("Imported " + imported
-                    + " runway(s) from legacy ElytraFly into plugins/Aircrafts/runways.yml!");
-        }
-    }
-
-    /**
-     * Imports any runways from {@code plugins/ElytraFly/runways.yml} (if present) directly into
-     * Aircrafts' own {@code plugins/Aircrafts/runways.yml} and returns how many new runways were imported.
-     */
-    public int importFromLegacyElytraFly() {
-        File efFile = resolveLegacyElytraFlyRunwaysFile();
-        if (efFile == null || !efFile.exists()) {
-            return 0;
-        }
-        Map<String, SavedRunway> legacy = readRunwaysFromFile(efFile);
-        int added = 0;
-        for (Map.Entry<String, SavedRunway> entry : legacy.entrySet()) {
-            if (!runways.containsKey(entry.getKey())) {
-                runways.put(entry.getKey(), entry.getValue());
-                added++;
-            }
-        }
-        if (added > 0 || !storageFile.exists()) {
-            saveAll();
-        }
-        return added;
     }
 
     public void saveAll() {

@@ -226,13 +226,6 @@ public final class CockpitMenu {
                 this::openRunwaysHubDialog
         ));
 
-        actions.add(button(
-                Component.text("Spawn Boeing 787", NamedTextColor.GREEN),
-                Component.text("Spawn a new Short Boeing 787 at your location", NamedTextColor.GRAY),
-                150,
-                p -> aircraftManager.spawnBoeing787(p, null)
-        ));
-
         if (ac != null) {
             actions.add(button(
                     Component.text("Flight Status", NamedTextColor.WHITE),
@@ -240,51 +233,21 @@ public final class CockpitMenu {
                     150,
                     this::openStatusDialog
             ));
-            actions.add(button(
-                    Component.text("Remove This 787", NamedTextColor.RED),
-                    Component.text("Despawn Boeing 787 " + ac.getCallsign(), NamedTextColor.GRAY),
-                    150,
-                    p -> aircraftManager.removeAircraft(ac, p)
-            ));
         }
 
         actions.add(button(
-                Component.text("Test GPWS Alarm", NamedTextColor.RED),
-                Component.text("Test the 'TERRAIN! PULL UP!' voice warning", NamedTextColor.GRAY),
+                Component.text("Miscellaneous", NamedTextColor.GRAY, TextDecoration.BOLD),
+                Component.text("Spawn/Remove 787, Test GPWS, Push Pack to RPM, Reload Config", NamedTextColor.GRAY),
                 150,
-                p -> AircraftHud.playTestGpwsAlert(p, config)
+                this::openMiscellaneousDialog
         ));
 
         if (piloting) {
             actions.add(button(
-                    Component.text("Exit Cockpit", NamedTextColor.DARK_RED, TextDecoration.BOLD),
-                    Component.text("Leave cockpit & restore your original inventory", NamedTextColor.GRAY),
+                    Component.text("Leave Cockpit", NamedTextColor.DARK_RED, TextDecoration.BOLD),
+                    Component.text("Leave cockpit & restore inventory (only when landed/parked)", NamedTextColor.GRAY),
                     150,
-                    p -> aircraftManager.exitAircraft(p, true)
-            ));
-        }
-
-        if (player.hasPermission("aircrafts.admin")) {
-            actions.add(button(
-                    Component.text("Push 787 Pack to RPM", NamedTextColor.LIGHT_PURPLE),
-                    Component.text("Push Aircrafts-Boeing787.zip to ResourcePackManager & reload", NamedTextColor.GRAY),
-                    150,
-                    p -> {
-                        var res = resourcePackInstaller.pushToResourcePackManager(true);
-                        p.sendMessage(Component.text("[787 ResourcePack] ", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD)
-                                .append(Component.text(res.message(), res.pushed() ? NamedTextColor.GREEN : NamedTextColor.YELLOW)));
-                    }
-            ));
-            actions.add(button(
-                    Component.text("Reload Config", NamedTextColor.GRAY),
-                    Component.text("Reload Aircrafts config.yml", NamedTextColor.GRAY),
-                    150,
-                    p -> {
-                        plugin.reloadPluginConfig();
-                        p.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                                .append(Component.text("Configuration reloaded!", NamedTextColor.GREEN)));
-                        openCockpit(p);
-                    }
+                    p -> aircraftManager.exitAircraft(p, false)
             ));
         }
 
@@ -297,6 +260,75 @@ public final class CockpitMenu {
                         .columns(2)
                         .exitAction(ActionButton.builder(Component.text("Close", NamedTextColor.GRAY)).width(150).build())
                         .build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1b. Miscellaneous Folder Dialog (Spawn/Remove 787, GPWS Test, RPM Push, Reload)
+    // -------------------------------------------------------------------------
+
+    public void openMiscellaneousDialog(Player player) {
+        AircraftsConfig config = plugin.getPluginConfig();
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        List<ActionButton> actions = new ArrayList<>();
+
+        actions.add(button(
+                Component.text("Spawn Boeing 787", NamedTextColor.GREEN, TextDecoration.BOLD),
+                Component.text("Spawn a new Short Boeing 787 at your location", NamedTextColor.GRAY),
+                170,
+                p -> aircraftManager.spawnBoeing787(p, null)
+        ));
+
+        if (ac != null) {
+            actions.add(button(
+                    Component.text("Remove This 787", NamedTextColor.RED, TextDecoration.BOLD),
+                    Component.text("Despawn Boeing 787 " + ac.getCallsign(), NamedTextColor.GRAY),
+                    170,
+                    p -> aircraftManager.removeAircraft(ac, p)
+            ));
+        }
+
+        actions.add(button(
+                Component.text("Test GPWS Alarm", NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Test the 'TERRAIN! PULL UP!' voice warning", NamedTextColor.GRAY),
+                170,
+                p -> AircraftHud.playTestGpwsAlert(p, config)
+        ));
+
+        if (player.hasPermission("aircrafts.admin")) {
+            actions.add(button(
+                    Component.text("Push 787 Pack to RPM", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD),
+                    Component.text("Push Aircrafts-Boeing787.zip to ResourcePackManager & reload", NamedTextColor.GRAY),
+                    170,
+                    p -> {
+                        var res = resourcePackInstaller.pushToResourcePackManager(true);
+                        p.sendMessage(Component.text("[787 ResourcePack] ", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD)
+                                .append(Component.text(res.message(), res.pushed() ? NamedTextColor.GREEN : NamedTextColor.YELLOW)));
+                    }
+            ));
+            actions.add(button(
+                    Component.text("Reload Config", NamedTextColor.AQUA, TextDecoration.BOLD),
+                    Component.text("Reload Aircrafts config.yml", NamedTextColor.GRAY),
+                    170,
+                    p -> {
+                        plugin.reloadPluginConfig();
+                        p.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .append(Component.text("Configuration reloaded!", NamedTextColor.GREEN)));
+                        openMiscellaneousDialog(p);
+                    }
+            ));
+        }
+
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Miscellaneous & Tools", NamedTextColor.AQUA, TextDecoration.BOLD))
+                        .body(List.of(DialogBody.plainMessage(
+                                Component.text("Aircraft management, GPWS testing, ResourcePackManager & config tools.", NamedTextColor.GRAY))))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
 
         player.showDialog(dialog);
     }
@@ -727,20 +759,6 @@ public final class CockpitMenu {
                 this::openBuildRunwayDialog
         ));
         actions.add(button(
-                Component.text("Import Legacy ElytraFly Runways", NamedTextColor.AQUA, TextDecoration.BOLD),
-                Component.text("Copy saved runways from plugins/ElytraFly/runways.yml into Aircrafts", NamedTextColor.GRAY),
-                200,
-                p -> {
-                    int imported = runwayRegistry.importFromLegacyElytraFly();
-                    p.sendMessage(Component.text("[Runways] ", NamedTextColor.AQUA, TextDecoration.BOLD)
-                            .append(Component.text(imported > 0
-                                    ? ("Imported " + imported + " runway(s) into plugins/Aircrafts/runways.yml!")
-                                    : ("All runways already up to date in plugins/Aircrafts/runways.yml (" + runwayRegistry.getAllRunways().size() + " total)."),
-                                    NamedTextColor.GREEN)));
-                    openRunwaysHubDialog(p);
-                }
-        ));
-        actions.add(button(
                 Component.text("Cancel Runway Build", NamedTextColor.RED),
                 null,
                 200,
@@ -954,6 +972,7 @@ public final class CockpitMenu {
             loaded += take;
         }
         ac.addFuel(loaded, tankCapacity);
+        aircraftManager.saveAllAircrafts();
         return loaded;
     }
 
@@ -974,6 +993,7 @@ public final class CockpitMenu {
             if (notFit > 0) break;
         }
         ac.removeFuel(given);
+        aircraftManager.saveAllAircrafts();
         return given;
     }
 

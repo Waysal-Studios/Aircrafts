@@ -224,4 +224,33 @@ class AircraftsTest {
         assertFalse(rings.isEmpty(), "Should generate 3D route circles ahead along the flight path");
         assertEquals(dev.aircrafts.hud.RouteNavigationRenderer.RingStyle.NEXT_GATE, rings.get(0).style());
     }
+
+    @Test
+    void aircraftStorageRoundTripPersistsAcrossRestarts() throws Exception {
+        Path tmp = Files.createTempFile("aircrafts-persist-", ".yml");
+        try {
+            java.util.UUID id = java.util.UUID.randomUUID();
+            java.util.UUID owner = java.util.UUID.randomUUID();
+            var rec = new dev.aircrafts.model.AircraftStorage.SavedAircraftRecord(
+                    id, "B787-999", owner, "ItsHenryLok", "world",
+                    120.5, 65.0, -450.25, 90.0f, 18500, true,
+                    "BoscoNation1", false, "KJFK", true,
+                    true, 1000.0, 65.0, 2000.0
+            );
+            assertTrue(dev.aircrafts.model.AircraftStorage.writeAll(tmp.toFile(), java.util.List.of(rec)));
+
+            var loaded = dev.aircrafts.model.AircraftStorage.readAll(tmp.toFile());
+            assertEquals(1, loaded.size());
+            var r = loaded.get(0);
+            assertEquals(id, r.aircraftId());
+            assertEquals("B787-999", r.callsign());
+            assertEquals(18500, r.fuelCount());
+            assertEquals("BoscoNation1", r.selectedTakeoffRunwayName());
+            assertEquals("KJFK", r.destinationRunwayName());
+            assertTrue(r.destinationRunwayReverse());
+            assertTrue(r.autopilotTargetSet());
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
 }

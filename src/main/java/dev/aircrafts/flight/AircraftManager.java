@@ -6,6 +6,7 @@ import dev.aircrafts.config.AircraftsConfig;
 import dev.aircrafts.hud.AircraftHud;
 import dev.aircrafts.hud.RouteNavigationRenderer;
 import dev.aircrafts.model.AircraftSeatLayout;
+import dev.aircrafts.model.AircraftStorage;
 import dev.aircrafts.model.Boeing787Aircraft;
 import dev.aircrafts.runway.RunwayRegistry;
 import dev.aircrafts.runway.SavedRunway;
@@ -20,12 +21,15 @@ import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -53,7 +57,9 @@ public final class AircraftManager {
     private final AircraftsPlugin plugin;
     private final PilotInventoryManager pilotInventoryManager;
     private final RunwayRegistry runwayRegistry;
+    private final File aircraftsFile;
     private final Map<UUID, Boeing787Aircraft> aircraftById = new ConcurrentHashMap<>();
+    private final Map<UUID, AircraftStorage.SavedAircraftRecord> pendingWorldAircrafts = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> playerToAircraft = new ConcurrentHashMap<>();
     private final AtomicInteger callsignSeq = new AtomicInteger(780);
     private final Random random = new Random();
@@ -66,6 +72,96 @@ public final class AircraftManager {
         this.plugin = plugin;
         this.pilotInventoryManager = pilotInventoryManager;
         this.runwayRegistry = runwayRegistry;
+        this.aircraftsFile = new File(plugin.getDataFolder(), "aircrafts.yml");
+    }
+
+    /**
+     * Sweeps any orphaned aircraft display/interaction entities left by a hard crash,
+     * then restores all saved Boeing 787s from {@code plugins/Aircrafts/aircrafts.yml}.
+     */
+    public void loadSavedAircrafts() {
+        for (World w : Bukkit.getWorlds()) {
+            cleanupOrphanEntitiesInWorld(w);
+        }
+        List<AircraftStorage.SavedAircraftRecord> saved = AircraftStorage.readAll(aircraftsFile);
+        int restored = 0;
+        for (AircraftStorage.SavedAircraftRecord rec : saved) {
+            World world = Bukkit.getWorld(rec.worldName());
+            if (world == null) {
+                pendingWorldAircrafts.put(rec.aircraftId(), rec);
+                continue;
+            }
+            spawnFromSavedRecord(rec, world);
+            restored++;
+        }
+        if (restored > 0) {
+            plugin.getLogger().info("Restored " + restored + " persisted Boeing 787 aircraft(s) across restart.");
+        }
+    }
+
+    /**
+     * Called when a custom world finishes loading after startup so saved planes in that world respawn cleanly.
+     */
+    public void onWorldLoaded(World world) {
+        if (world == null) return;
+        cleanupOrphanEntitiesInWorld(world);
+        String name = world.getName();
+        for (AircraftStorage.SavedAircraftRecord rec : new ArrayList<>(pendingWorldAircrafts.values())) {
+            if (name.equals(rec.worldName())) {
+                pendingWorldAircrafts.remove(rec.aircraftId());
+                spawnFromSavedRecord(rec, world);
+            }
+        }
+    }
+
+    private void cleanupOrphanEntitiesInWorld(World world) {
+        for (Entity e : world.getEntities()) {
+            String idStr = e.getPersistentDataContainer().get(plugin.getAircraftIdKey(), PersistentDataType.STRING);
+            if (idStr != null) {
+                try {
+                    UUID id = UUID.fromString(idStr);
+                    if (!aircraftById.containsKey(id)) {
+                        e.remove();
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    e.remove();
+                }
+            }
+        }
+    }
+
+    private void spawnFromSavedRecord(AircraftStorage.SavedAircraftRecord rec, World world) {
+        AircraftsConfig config = plugin.getPluginConfig();
+        Location loc = new Location(world, rec.x(), rec.y(), rec.z(), rec.yaw(), 0f);
+        world.getChunkAt(loc);
+        Boeing787Aircraft ac = new Boeing787Aircraft(
+                rec.aircraftId(), rec.callsign(), rec.ownerId(), rec.ownerName(),
+                loc, Math.min(config.getFuelMaxCapacity(), rec.fuelCount()));
+        ac.setRouteRingsEnabled(rec.routeRingsEnabled());
+        if (rec.selectedTakeoffRunwayName() != null) {
+            ac.setSelectedTakeoffRunway(rec.selectedTakeoffRunwayName(), rec.selectedTakeoffRunwayReverse());
+        }
+        if (rec.destinationRunwayName() != null) {
+            ac.setDestinationRunway(rec.destinationRunwayName(), rec.destinationRunwayReverse());
+        }
+        if (rec.autopilotTargetSet()) {
+            ac.setAutopilotTarget(rec.autopilotTargetX(), rec.autopilotTargetY(), rec.autopilotTargetZ());
+        }
+        ac.setLastOccupiedTick(currentTick);
+        ac.spawnEntities(plugin, config);
+        aircraftById.put(ac.getAircraftId(), ac);
+    }
+
+    /**
+     * Persists all live (and pending unloaded-world) Boeing 787 aircraft to {@code plugins/Aircrafts/aircrafts.yml}.
+     */
+    public void saveAllAircrafts() {
+        List<AircraftStorage.SavedAircraftRecord> records = new ArrayList<>();
+        for (Boeing787Aircraft ac : aircraftById.values()) {
+            records.add(AircraftStorage.SavedAircraftRecord.fromLive(ac));
+        }
+        records.addAll(pendingWorldAircrafts.values());
+        AircraftStorage.writeAll(aircraftsFile, records);
     }
 
     public void start() {
@@ -130,6 +226,7 @@ public final class AircraftManager {
         ac.setLastOccupiedTick(currentTick);
         ac.spawnEntities(plugin, config);
         aircraftById.put(id, ac);
+        saveAllAircrafts();
 
         owner.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                 .append(Component.text("Spawned Short Boeing 787 ", NamedTextColor.GREEN))
@@ -162,6 +259,7 @@ public final class AircraftManager {
         }
         ac.despawnEntities();
         aircraftById.remove(ac.getAircraftId());
+        saveAllAircrafts();
         if (actor != null) {
             actor.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.GREEN, TextDecoration.BOLD)
                     .append(Component.text("Removed Boeing 787 " + ac.getCallsign() + ".", NamedTextColor.GREEN)));
@@ -293,9 +391,12 @@ public final class AircraftManager {
         }
 
         boolean wasPilot = ac.isPilot(player);
-        if (!force && ac.getPhase() != FlightPhase.PARKED && ac.getCurrentSpeedBps() > 5.0 && !wasPilot) {
-            player.sendMessage(Component.text("[Cabin] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
-                    .append(Component.text("Fasten seatbelt! Aircraft is moving. Use /aircraft exit to disembark anyway.", NamedTextColor.YELLOW)));
+        boolean inFlightOrMoving = ac.getPhase() == FlightPhase.AIRBORNE
+                || ac.getPhase() == FlightPhase.ROTATING
+                || (ac.getPhase() != FlightPhase.PARKED && ac.getCurrentSpeedBps() > 4.0);
+        if (!force && inFlightOrMoving) {
+            player.sendMessage(Component.text(wasPilot ? "[Cockpit] " : "[Cabin] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Cannot exit while aircraft is flying or in motion! Land and come to a stop first.", NamedTextColor.YELLOW)));
             return false;
         }
 
@@ -308,6 +409,7 @@ public final class AircraftManager {
             if (ac.getPhase() == FlightPhase.TAXIING || (ac.getPhase() == FlightPhase.TAKEOFF_ROLL && !ac.isAutopilotEnabled())) {
                 ac.resetToParked(currentTick);
             }
+            saveAllAircrafts();
         }
 
         if (player.isOnline() && !player.isDead()) {
@@ -1196,6 +1298,7 @@ public final class AircraftManager {
         }
 
         ac.resetToParked(currentTick);
+        saveAllAircrafts();
         broadcastOccupants(ac, Component.text("[Landed] ", NamedTextColor.GREEN, TextDecoration.BOLD)
                 .append(Component.text("Boeing 787 " + ac.getCallsign() + " came to a safe stop! You may now disembark.", NamedTextColor.GREEN)));
         if (config.isSoundsEnabled()) {
@@ -1314,6 +1417,7 @@ public final class AircraftManager {
         // Permanently destroy & disappear the crashed Boeing 787!
         ac.despawnEntities();
         aircraftById.remove(ac.getAircraftId());
+        saveAllAircrafts();
     }
 
     private void spawnEngineEffects(Boeing787Aircraft ac, AircraftsConfig config) {

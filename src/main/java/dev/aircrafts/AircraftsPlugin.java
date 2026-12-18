@@ -68,7 +68,8 @@ public final class AircraftsPlugin extends JavaPlugin {
             pluginCmd.setTabCompleter(cmd);
         }
 
-        // Start 20Hz Boeing 787 simulation loop
+        // Restore all persisted Boeing 787 aircraft from aircrafts.yml & start 20Hz simulation loop
+        this.aircraftManager.loadSavedAircrafts();
         this.aircraftManager.start();
 
         // Package & push Aircrafts-Boeing787.zip (texture + 3D models + GPWS audio) to ResourcePackManager/mixer/
@@ -99,6 +100,7 @@ public final class AircraftsPlugin extends JavaPlugin {
         }
         if (aircraftManager != null) {
             aircraftManager.stop();
+            aircraftManager.saveAllAircrafts();
             aircraftManager.despawnAll();
         }
         if (pilotInventoryManager != null) {
