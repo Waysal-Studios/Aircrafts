@@ -339,6 +339,8 @@ public final class AircraftManager {
         if (!ac.seatPilot(player)) {
             return false;
         }
+        // Face pilot forward out the cockpit windshield ONCE on boarding (free-look afterwards!)
+        player.setRotation(ac.getYaw(), 0f);
         playerToAircraft.put(player.getUniqueId(), ac.getAircraftId());
         ac.setLastOccupiedTick(currentTick);
 
@@ -1504,11 +1506,16 @@ public final class AircraftManager {
         World world = ac.getWorld();
         if (world == null) return;
         Vector dir = FlightMath.horizontalDirectionFromYaw(ac.getYaw());
-        for (int distBlocks : new int[]{16, 32, 48, 64, 96, 128}) {
-            int cx = ((int) Math.floor(ac.getX() + dir.getX() * distBlocks)) >> 4;
-            int cz = ((int) Math.floor(ac.getZ() + dir.getZ() * distBlocks)) >> 4;
-            if (!world.isChunkLoaded(cx, cz)) {
-                world.getChunkAtAsync(cx, cz);
+        Vector right = FlightMath.horizontalDirectionFromYaw(ac.getYaw() + 90f);
+        for (int distBlocks : new int[]{16, 32, 64, 96, 128}) {
+            double bx = ac.getX() + dir.getX() * distBlocks;
+            double bz = ac.getZ() + dir.getZ() * distBlocks;
+            for (int lat : new int[]{-16, 0, 16}) {
+                int cx = ((int) Math.floor(bx + right.getX() * lat)) >> 4;
+                int cz = ((int) Math.floor(bz + right.getZ() * lat)) >> 4;
+                if (!world.isChunkLoaded(cx, cz)) {
+                    world.getChunkAtAsync(cx, cz);
+                }
             }
         }
     }
