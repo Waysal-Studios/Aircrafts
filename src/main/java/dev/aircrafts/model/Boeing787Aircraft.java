@@ -199,28 +199,34 @@ public final class Boeing787Aircraft {
             this.passengerSeats[i] = spawnSeatEntity(world, baseLoc, idKey, idStr);
         }
 
-        // 4. Cockpit Area Interaction Hitbox (front)
-        this.cockpitHitbox = world.spawn(baseLoc, Interaction.class, inter -> {
-            inter.setPersistent(false);
-            inter.setInteractionWidth(3.4f);
-            inter.setInteractionHeight(3.4f);
-            inter.setResponsive(true);
-            inter.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
-            inter.getPersistentDataContainer().set(roleKey, PersistentDataType.STRING, ROLE_COCKPIT);
-        });
+        // 4. Cockpit Area Interaction Hitbox (front, ground-reachable)
+        this.cockpitHitbox = spawnHitboxEntity(world, baseLoc, idKey, idStr, roleKey, ROLE_COCKPIT, 5.0f, 5.0f);
 
-        // 5. Passenger Cabin Interaction Hitbox (mid-fuselage)
-        this.cabinHitbox = world.spawn(baseLoc, Interaction.class, inter -> {
-            inter.setPersistent(false);
-            inter.setInteractionWidth(4.2f);
-            inter.setInteractionHeight(3.4f);
-            inter.setResponsive(true);
-            inter.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
-            inter.getPersistentDataContainer().set(roleKey, PersistentDataType.STRING, ROLE_CABIN);
-        });
+        // 5. Passenger Cabin Interaction Hitbox (mid-fuselage, ground-reachable)
+        this.cabinHitbox = spawnHitboxEntity(world, baseLoc, idKey, idStr, roleKey, ROLE_CABIN, 5.5f, 5.0f);
 
         // 6. Floating Parked Label above cockpit
-        this.parkedLabel = world.spawn(baseLoc, TextDisplay.class, td -> {
+        this.parkedLabel = spawnParkedLabelEntity(world, baseLoc, idKey, idStr);
+
+        this.spawned = true;
+        this.hasSyncedBodyOnce = false;
+        syncEntities(config);
+    }
+
+    private static Interaction spawnHitboxEntity(World world, Location loc, NamespacedKey idKey, String idStr,
+                                                 NamespacedKey roleKey, String role, float width, float height) {
+        return world.spawn(loc, Interaction.class, inter -> {
+            inter.setPersistent(false);
+            inter.setInteractionWidth(width);
+            inter.setInteractionHeight(height);
+            inter.setResponsive(true);
+            inter.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
+            inter.getPersistentDataContainer().set(roleKey, PersistentDataType.STRING, role);
+        });
+    }
+
+    private static TextDisplay spawnParkedLabelEntity(World world, Location loc, NamespacedKey idKey, String idStr) {
+        return world.spawn(loc, TextDisplay.class, td -> {
             td.setPersistent(false);
             td.setBillboard(Display.Billboard.CENTER);
             td.setSeeThrough(false);
@@ -230,9 +236,6 @@ public final class Boeing787Aircraft {
             td.setViewRange(2.0f);
             td.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
         });
-
-        this.spawned = true;
-        syncEntities(config);
     }
 
     private static TextDisplay spawnSeatEntity(World world, Location loc, NamespacedKey idKey, String idStr) {
@@ -351,11 +354,13 @@ public final class Boeing787Aircraft {
         // Parked info banner (shown when parked, hidden while moving/flying so cockpit view stays clear)
         if (parkedLabel != null && parkedLabel.isValid()) {
             if (phase == FlightPhase.PARKED && getPilot() == null) {
-                Vector3f off = AircraftSeatLayout.rotateLocal(rot,
-                        AircraftSeatLayout.PARKED_LABEL_OFFSET.x,
-                        AircraftSeatLayout.PARKED_LABEL_OFFSET.y,
-                        AircraftSeatLayout.PARKED_LABEL_OFFSET.z);
-                parkedLabel.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
+                if (movedOrTurned) {
+                    Vector3f off = AircraftSeatLayout.rotateLocal(rot,
+                            AircraftSeatLayout.PARKED_LABEL_OFFSET.x,
+                            AircraftSeatLayout.PARKED_LABEL_OFFSET.y,
+                            AircraftSeatLayout.PARKED_LABEL_OFFSET.z);
+                    parkedLabel.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
+                }
                 parkedLabel.text(Component.text("✈ Boeing 787 [" + callsign + "]\n", NamedTextColor.AQUA, TextDecoration.BOLD)
                         .append(Component.text("Right-Click Front = Cockpit • Mid = Cabin ("
                                 + getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT + ") • Fuel "
@@ -406,21 +411,45 @@ public final class Boeing787Aircraft {
     }
 
     /**
-     * Automatically heals/respawns the visible ItemDisplay body (or seats/hitboxes) if a chunk
-     * unload/reload ever temporarily invalidated one of the entities during high-speed flight.
+     * Returns true only when ALL 15 aircraft entities (body, cockpit seat, 10 passenger seats,
+     * cockpit hitbox, cabin hitbox, parked label) are alive and valid in the world.
+     */
+    public boolean areAllEntitiesValid() {
+        if (!spawned || world == null) return false;
+        if (bodyDisplay == null || !bodyDisplay.isValid()) return false;
+        if (cockpitSeat == null || !cockpitSeat.isValid()) return false;
+        if (cockpitHitbox == null || !cockpitHitbox.isValid()) return false;
+        if (cabinHitbox == null || !cabinHitbox.isValid()) return false;
+        if (parkedLabel == null || !parkedLabel.isValid()) return false;
+        for (TextDisplay seat : passengerSeats) {
+            if (seat == null || !seat.isValid()) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Automatically heals/respawns ANY missing entity (body, cockpit seat, 10 passenger seats,
+     * cockpit/cabin hitboxes, parked label) if a chunk unload/reload ever removed non-persistent
+     * entities while no player was nearby or during fast flight.
      */
     public void ensureEntitiesAlive(AircraftsPlugin plugin, AircraftsConfig config) {
         if (!spawned || world == null) return;
         int cx = ((int) Math.floor(x)) >> 4;
         int cz = ((int) Math.floor(z)) >> 4;
         if (!world.isChunkLoaded(cx, cz)) {
-            world.getChunkAtAsync(cx, cz);
+            if (phase != FlightPhase.PARKED) {
+                world.getChunkAtAsync(cx, cz);
+            }
             return;
         }
+
+        NamespacedKey idKey = plugin.getAircraftIdKey();
+        NamespacedKey roleKey = plugin.getAircraftRoleKey();
+        String idStr = aircraftId.toString();
+        Location baseLoc = new Location(world, x, y + computePivotHeight(config), z, 0f, 0f);
+        boolean healedAny = false;
+
         if (bodyDisplay == null || !bodyDisplay.isValid()) {
-            NamespacedKey idKey = plugin.getAircraftIdKey();
-            String idStr = aircraftId.toString();
-            Location baseLoc = new Location(world, x, y + computePivotHeight(config), z, 0f, 0f);
             this.bodyDisplay = world.spawn(baseLoc, ItemDisplay.class, d -> {
                 d.setPersistent(false);
                 d.setItemStack(createModelItemStack(landingGearDeployed));
@@ -435,7 +464,34 @@ public final class Boeing787Aircraft {
                 d.setShadowStrength(0.45f);
                 d.getPersistentDataContainer().set(idKey, PersistentDataType.STRING, idStr);
             });
+            healedAny = true;
+        }
+        if (cockpitSeat == null || !cockpitSeat.isValid()) {
+            this.cockpitSeat = spawnSeatEntity(world, baseLoc, idKey, idStr);
+            healedAny = true;
+        }
+        for (int i = 0; i < AircraftSeatLayout.PASSENGER_SEAT_COUNT; i++) {
+            if (passengerSeats[i] == null || !passengerSeats[i].isValid()) {
+                this.passengerSeats[i] = spawnSeatEntity(world, baseLoc, idKey, idStr);
+                healedAny = true;
+            }
+        }
+        if (cockpitHitbox == null || !cockpitHitbox.isValid()) {
+            this.cockpitHitbox = spawnHitboxEntity(world, baseLoc, idKey, idStr, roleKey, ROLE_COCKPIT, 5.0f, 5.0f);
+            healedAny = true;
+        }
+        if (cabinHitbox == null || !cabinHitbox.isValid()) {
+            this.cabinHitbox = spawnHitboxEntity(world, baseLoc, idKey, idStr, roleKey, ROLE_CABIN, 5.5f, 5.0f);
+            healedAny = true;
+        }
+        if (parkedLabel == null || !parkedLabel.isValid()) {
+            this.parkedLabel = spawnParkedLabelEntity(world, baseLoc, idKey, idStr);
+            healedAny = true;
+        }
+
+        if (healedAny) {
             this.hasSyncedBodyOnce = false;
+            syncEntities(config);
         }
     }
 

@@ -316,7 +316,12 @@ public final class AircraftManager {
     // -------------------------------------------------------------------------
 
     public boolean boardCockpit(Player player, Boeing787Aircraft ac) {
-        if (ac == null || !ac.isValid()) return false;
+        if (ac == null) return false;
+        AircraftsConfig config = plugin.getPluginConfig();
+        if (!ac.areAllEntitiesValid()) {
+            ac.ensureEntitiesAlive(plugin, config);
+        }
+        if (!ac.areAllEntitiesValid()) return false;
         if (ac.isPilot(player)) {
             return true;
         }
@@ -350,7 +355,12 @@ public final class AircraftManager {
     }
 
     public boolean boardPassenger(Player player, Boeing787Aircraft ac) {
-        if (ac == null || !ac.isValid()) return false;
+        if (ac == null) return false;
+        AircraftsConfig config = plugin.getPluginConfig();
+        if (!ac.areAllEntitiesValid()) {
+            ac.ensureEntitiesAlive(plugin, config);
+        }
+        if (!ac.areAllEntitiesValid()) return false;
         if (ac.isOccupant(player)) {
             if (ac.isPilot(player)) {
                 player.sendMessage(Component.text("[Aircrafts] ", NamedTextColor.YELLOW)
@@ -700,10 +710,10 @@ public final class AircraftManager {
                 aircraftById.remove(ac.getAircraftId());
                 continue;
             }
-            if (!ac.isValid()) {
-                // Self-heal if a fast chunk transition temporarily invalidated the ItemDisplay
+            if (!ac.areAllEntitiesValid()) {
+                // Self-heal ALL 15 aircraft entities if chunk unload/reload removed non-persistent entities
                 ac.ensureEntitiesAlive(plugin, config);
-                if (!ac.isValid()) {
+                if (!ac.areAllEntitiesValid()) {
                     continue;
                 }
             }

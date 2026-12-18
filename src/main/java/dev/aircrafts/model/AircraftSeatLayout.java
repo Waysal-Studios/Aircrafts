@@ -44,11 +44,11 @@ public final class AircraftSeatLayout {
             new SeatSpec("5B", -1.30f, -1.65f, -4.13f)
     );
 
-    /** Local offset of the Cockpit Area click hitbox (nose / front door). */
-    public static final Vector3f COCKPIT_HITBOX_OFFSET = new Vector3f(0.0f, -3.5f, 8.2f);
+    /** Local offset of the Cockpit Area click hitbox (ground-reachable at front nose/cockpit). */
+    public static final Vector3f COCKPIT_HITBOX_OFFSET = new Vector3f(0.0f, -4.5f, 8.0f);
 
-    /** Local offset of the Passenger Cabin click hitbox (mid-fuselage). */
-    public static final Vector3f CABIN_HITBOX_OFFSET = new Vector3f(0.0f, -3.5f, 0.5f);
+    /** Local offset of the Passenger Cabin click hitbox (ground-reachable at mid-fuselage). */
+    public static final Vector3f CABIN_HITBOX_OFFSET = new Vector3f(0.0f, -4.5f, 0.5f);
 
     /** Local offset of the floating status banner shown while parked. */
     public static final Vector3f PARKED_LABEL_OFFSET = new Vector3f(0.0f, 3.0f, 8.0f);
