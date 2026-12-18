@@ -172,8 +172,8 @@ public final class Boeing787Aircraft {
             d.setPersistent(false);
             d.setItemStack(createModelItemStack(landingGearDeployed));
             d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-            d.setTeleportDuration(2);
-            d.setInterpolationDuration(2);
+            d.setTeleportDuration(1);
+            d.setInterpolationDuration(1);
             d.setInterpolationDelay(0);
             d.setViewRange(12.0f);
             d.setDisplayWidth(24.0f);
@@ -258,17 +258,18 @@ public final class Boeing787Aircraft {
         Quaternionf rot = AircraftSeatLayout.buildRotation(yaw, pitch, roll);
         float scale = config.getModelScale();
 
-        if (bodyDisplay != null && bodyDisplay.isValid()) {
-            boolean posChanged = !hasSyncedBodyOnce
-                    || Math.abs(x - lastBodyX) > 1e-4
-                    || Math.abs(pivotY - lastBodyY) > 1e-4
-                    || Math.abs(z - lastBodyZ) > 1e-4;
-            boolean rotChanged = !hasSyncedBodyOnce
-                    || Math.abs(yaw - lastBodyYaw) > 0.01f
-                    || Math.abs(pitch - lastBodyPitch) > 0.01f
-                    || Math.abs(roll - lastBodyRoll) > 0.01f
-                    || Math.abs(scale - lastBodyScale) > 1e-4f;
+        boolean posChanged = !hasSyncedBodyOnce
+                || Math.abs(x - lastBodyX) > 1e-4
+                || Math.abs(pivotY - lastBodyY) > 1e-4
+                || Math.abs(z - lastBodyZ) > 1e-4;
+        boolean rotChanged = !hasSyncedBodyOnce
+                || Math.abs(yaw - lastBodyYaw) > 0.01f
+                || Math.abs(pitch - lastBodyPitch) > 0.01f
+                || Math.abs(roll - lastBodyRoll) > 0.01f
+                || Math.abs(scale - lastBodyScale) > 1e-4f;
+        boolean movedOrTurned = posChanged || rotChanged;
 
+        if (bodyDisplay != null && bodyDisplay.isValid()) {
             if (posChanged) {
                 bodyDisplay.teleport(new Location(world, x, pivotY, z, 0f, 0f));
                 lastBodyX = x;
@@ -283,7 +284,7 @@ public final class Boeing787Aircraft {
                     leftRot.mul(-1.0f);
                 }
                 bodyDisplay.setInterpolationDelay(0);
-                bodyDisplay.setInterpolationDuration(hasSyncedBodyOnce ? 2 : 0);
+                bodyDisplay.setInterpolationDuration(hasSyncedBodyOnce ? 1 : 0);
                 bodyDisplay.setTransformation(new Transformation(
                         new Vector3f(0f, 0f, 0f),
                         leftRot,
@@ -295,45 +296,49 @@ public final class Boeing787Aircraft {
                 lastBodyRoll = roll;
                 lastBodyScale = scale;
             }
-            hasSyncedBodyOnce = true;
         }
 
-        // Pilot seat
-        if (cockpitSeat != null && cockpitSeat.isValid()) {
-            Vector3f off = AircraftSeatLayout.rotateLocal(rot,
-                    AircraftSeatLayout.PILOT_SEAT.localX(),
-                    AircraftSeatLayout.PILOT_SEAT.localY(),
-                    AircraftSeatLayout.PILOT_SEAT.localZ());
-            Location seatLoc = new Location(world, x + off.x, pivotY + off.y, z + off.z, yaw, pitch);
-            cockpitSeat.teleport(seatLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
-        }
-
-        // 10 Passenger seats (5 rows x 2 sides)
-        for (int i = 0; i < AircraftSeatLayout.PASSENGER_SEAT_COUNT; i++) {
-            TextDisplay seat = passengerSeats[i];
-            if (seat != null && seat.isValid()) {
-                AircraftSeatLayout.SeatSpec spec = AircraftSeatLayout.PASSENGER_SEATS.get(i);
-                Vector3f off = AircraftSeatLayout.rotateLocal(rot, spec.localX(), spec.localY(), spec.localZ());
+        // Only teleport seats & hitboxes when the aircraft actually moved or turned!
+        // Prevents stationary seat teleport spam that causes player & FOV shaking!
+        if (movedOrTurned) {
+            // Pilot seat
+            if (cockpitSeat != null && cockpitSeat.isValid()) {
+                Vector3f off = AircraftSeatLayout.rotateLocal(rot,
+                        AircraftSeatLayout.PILOT_SEAT.localX(),
+                        AircraftSeatLayout.PILOT_SEAT.localY(),
+                        AircraftSeatLayout.PILOT_SEAT.localZ());
                 Location seatLoc = new Location(world, x + off.x, pivotY + off.y, z + off.z, yaw, pitch);
-                seat.teleport(seatLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                cockpitSeat.teleport(seatLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+            }
+
+            // 10 Passenger seats (5 rows x 2 sides)
+            for (int i = 0; i < AircraftSeatLayout.PASSENGER_SEAT_COUNT; i++) {
+                TextDisplay seat = passengerSeats[i];
+                if (seat != null && seat.isValid()) {
+                    AircraftSeatLayout.SeatSpec spec = AircraftSeatLayout.PASSENGER_SEATS.get(i);
+                    Vector3f off = AircraftSeatLayout.rotateLocal(rot, spec.localX(), spec.localY(), spec.localZ());
+                    Location seatLoc = new Location(world, x + off.x, pivotY + off.y, z + off.z, yaw, pitch);
+                    seat.teleport(seatLoc, TeleportFlag.EntityState.RETAIN_PASSENGERS);
+                }
+            }
+
+            // Cockpit & Cabin Interaction hitboxes
+            if (cockpitHitbox != null && cockpitHitbox.isValid()) {
+                Vector3f off = AircraftSeatLayout.rotateLocal(rot,
+                        AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.x,
+                        AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.y,
+                        AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.z);
+                cockpitHitbox.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
+            }
+            if (cabinHitbox != null && cabinHitbox.isValid()) {
+                Vector3f off = AircraftSeatLayout.rotateLocal(rot,
+                        AircraftSeatLayout.CABIN_HITBOX_OFFSET.x,
+                        AircraftSeatLayout.CABIN_HITBOX_OFFSET.y,
+                        AircraftSeatLayout.CABIN_HITBOX_OFFSET.z);
+                cabinHitbox.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
             }
         }
-
-        // Cockpit & Cabin Interaction hitboxes
-        if (cockpitHitbox != null && cockpitHitbox.isValid()) {
-            Vector3f off = AircraftSeatLayout.rotateLocal(rot,
-                    AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.x,
-                    AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.y,
-                    AircraftSeatLayout.COCKPIT_HITBOX_OFFSET.z);
-            cockpitHitbox.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
-        }
-        if (cabinHitbox != null && cabinHitbox.isValid()) {
-            Vector3f off = AircraftSeatLayout.rotateLocal(rot,
-                    AircraftSeatLayout.CABIN_HITBOX_OFFSET.x,
-                    AircraftSeatLayout.CABIN_HITBOX_OFFSET.y,
-                    AircraftSeatLayout.CABIN_HITBOX_OFFSET.z);
-            cabinHitbox.teleport(new Location(world, x + off.x, pivotY + off.y, z + off.z, 0f, 0f));
-        }
+        hasSyncedBodyOnce = true;
 
         // Parked info banner (shown when parked, hidden while moving/flying so cockpit view stays clear)
         if (parkedLabel != null && parkedLabel.isValid()) {
@@ -412,8 +417,8 @@ public final class Boeing787Aircraft {
                 d.setPersistent(false);
                 d.setItemStack(createModelItemStack(landingGearDeployed));
                 d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-                d.setTeleportDuration(2);
-                d.setInterpolationDuration(2);
+                d.setTeleportDuration(1);
+                d.setInterpolationDuration(1);
                 d.setInterpolationDelay(0);
                 d.setViewRange(12.0f);
                 d.setDisplayWidth(24.0f);

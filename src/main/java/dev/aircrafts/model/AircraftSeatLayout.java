@@ -24,21 +24,21 @@ public final class AircraftSeatLayout {
 
     public record SeatSpec(String code, float localX, float localY, float localZ) {}
 
-    /** Pilot seat directly behind the transparent 787 cockpit windshield, above the sloped nose cone. */
-    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.05f, 5.45f);
+    /** Pilot seat centered inside the cockpit behind the glass dashboard & transparent windshield. */
+    public static final SeatSpec PILOT_SEAT = new SeatSpec("COCKPIT", 0.0f, -1.45f, 5.10f);
 
     /** 10 passenger seats arranged in 5 rows x 2 sides aligned with the 5 cabin windows per side. */
     public static final List<SeatSpec> PASSENGER_SEATS = List.of(
-            new SeatSpec("1A",  0.85f, -1.35f,  3.25f),
-            new SeatSpec("1B", -0.85f, -1.35f,  3.25f),
-            new SeatSpec("2A",  0.85f, -1.35f,  1.75f),
-            new SeatSpec("2B", -0.85f, -1.35f,  1.75f),
-            new SeatSpec("3A",  0.85f, -1.35f,  0.25f),
-            new SeatSpec("3B", -0.85f, -1.35f,  0.25f),
-            new SeatSpec("4A",  0.85f, -1.35f, -1.25f),
-            new SeatSpec("4B", -0.85f, -1.35f, -1.25f),
-            new SeatSpec("5A",  0.85f, -1.35f, -2.75f),
-            new SeatSpec("5B", -0.85f, -1.35f, -2.75f)
+            new SeatSpec("1A",  0.85f, -1.45f,  3.25f),
+            new SeatSpec("1B", -0.85f, -1.45f,  3.25f),
+            new SeatSpec("2A",  0.85f, -1.45f,  1.75f),
+            new SeatSpec("2B", -0.85f, -1.45f,  1.75f),
+            new SeatSpec("3A",  0.85f, -1.45f,  0.25f),
+            new SeatSpec("3B", -0.85f, -1.45f,  0.25f),
+            new SeatSpec("4A",  0.85f, -1.45f, -1.25f),
+            new SeatSpec("4B", -0.85f, -1.45f, -1.25f),
+            new SeatSpec("5A",  0.85f, -1.45f, -2.75f),
+            new SeatSpec("5B", -0.85f, -1.45f, -2.75f)
     );
 
     /** Local offset of the Cockpit Area click hitbox (nose / front door). */
