@@ -196,7 +196,7 @@ public final class AircraftsConfig {
         this.blueMapShowFlightPathLine = cfg.getBoolean("bluemap.show-flight-path-line", true);
 
         this.landingMinRolloutSpeedBps = Math.max(3.0, cfg.getDouble("landing.min-rollout-speed-bps", 8.0));
-        this.landingTargetRolloutDistance = Math.max(50.0, cfg.getDouble("landing.target-rollout-distance", 1700.0));
+        this.landingTargetRolloutDistance = Math.max(50.0, cfg.getDouble("landing.target-rollout-distance", 1250.0));
         this.landingReferenceTouchdownSpeedBps = Math.max(10.0, cfg.getDouble("landing.reference-touchdown-speed-bps", 32.0));
         this.landingCoastDecelMultiplier = Math.max(0.2, Math.min(1.0, cfg.getDouble("landing.coast-decel-multiplier", 0.75)));
         this.landingStopSpeedBps = Math.max(0.5, cfg.getDouble("landing.stop-speed-bps", 2.2));

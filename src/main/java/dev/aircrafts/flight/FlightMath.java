@@ -153,15 +153,13 @@ public final class FlightMath {
 
     /**
      * Computes wheel-brake deceleration (blocks/sec^2) tuned so decelerating from
-     * touchdown speed down to {@code stopSpeedBps} requires {@code targetRolloutDistance} blocks
-     * (and even more if touching down faster than {@code referenceTouchdownSpeedBps}).
+     * actual touchdown speed down to {@code stopSpeedBps} requires {@code targetRolloutDistance} blocks.
      */
     public static double computeLandingBrakeDecel(double touchdownSpeedBps,
                                                   double referenceTouchdownSpeedBps,
                                                   double stopSpeedBps,
                                                   double targetRolloutDistance) {
-        double effectiveStart = Math.min(Math.max(touchdownSpeedBps, stopSpeedBps + 1.0),
-                Math.max(referenceTouchdownSpeedBps, stopSpeedBps + 1.0));
+        double effectiveStart = Math.max(touchdownSpeedBps, stopSpeedBps + 1.0);
         double numerator = (effectiveStart * effectiveStart) - (stopSpeedBps * stopSpeedBps);
         double dist = Math.max(10.0, targetRolloutDistance);
         return Math.max(0.02, numerator / (2.0 * dist));

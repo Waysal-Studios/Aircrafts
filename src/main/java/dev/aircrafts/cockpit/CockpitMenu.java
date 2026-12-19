@@ -160,13 +160,13 @@ public final class CockpitMenu {
         if (piloting) {
             actions.add(button(
                     Component.text("Takeoff Roll", NamedTextColor.GREEN, TextDecoration.BOLD),
-                    Component.text("Start ~1500m runway takeoff roll", NamedTextColor.GRAY),
+                    Component.text("Start ~" + (int) config.getTakeoffMinRunwayDistance() + "m runway takeoff roll", NamedTextColor.GRAY),
                     150,
                     aircraftManager::startTakeoffRoll
             ));
             actions.add(button(
                     Component.text("Landing Approach", NamedTextColor.GOLD, TextDecoration.BOLD),
-                    Component.text("Deploy gear & flaps for ~1700m runway landing", NamedTextColor.GRAY),
+                    Component.text("Deploy gear & flaps for ~" + (int) config.getLandingTargetRolloutDistance() + "m runway landing", NamedTextColor.GRAY),
                     150,
                     aircraftManager::startLandingApproach
             ));

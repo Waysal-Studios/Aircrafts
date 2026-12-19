@@ -75,7 +75,7 @@ class AircraftsTest {
 
         assertEquals(25000, cfg.getFuelMaxCapacity());
         assertEquals(1500.0, cfg.getTakeoffMinRunwayDistance(), 0.01);
-        assertEquals(1700.0, cfg.getLandingTargetRolloutDistance(), 0.01);
+        assertEquals(1250.0, cfg.getLandingTargetRolloutDistance(), 0.01);
         assertEquals(500.0, cfg.getAutopilotCruiseAltitudeY(), 0.01);
         assertTrue(cfg.getFlightCruiseSpeedBps() >= 80.0, "Boeing 787 cruise speed should exceed Elytra cap");
         assertTrue(cfg.getFlightMaxSpeedBps() >= 100.0, "Boeing 787 max speed should reach jetliner speeds");
@@ -182,9 +182,12 @@ class AircraftsTest {
 
     @Test
     void landingRolloutAndAutopilotAndBlueMapMathWorkCorrectly() {
-        double brakeDecel = FlightMath.computeLandingBrakeDecel(32.0, 32.0, 2.2, 1700.0);
+        double brakeDecel = FlightMath.computeLandingBrakeDecel(32.0, 32.0, 2.2, 1250.0);
         double estStop = FlightMath.estimateStoppingDistance(32.0, 2.2, brakeDecel);
-        assertEquals(1700.0, estStop, 1.0);
+        assertEquals(1250.0, estStop, 1.0);
+        // Even a faster touchdown scales wheel brakes cleanly to the configured 1250m landing distance
+        double fastBrakeDecel = FlightMath.computeLandingBrakeDecel(55.0, 32.0, 2.2, 1250.0);
+        assertEquals(1250.0, FlightMath.estimateStoppingDistance(55.0, 2.2, fastBrakeDecel), 1.0);
 
         // Straight-in ILS autoland forward localizer never circles behind aircraft
         FlightMath.AutolandStepResult ils = FlightMath.computeAutolandFinalStep(

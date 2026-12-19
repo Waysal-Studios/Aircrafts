@@ -122,11 +122,11 @@ bluemap:
   show-flight-path-line: true
 
 # ------------------------------------------------------------------------------
-# Landing Rollout (~1700 blocks straight flat runway + Auto-Taxi to Runway Block)
+# Landing Rollout (~1250 blocks straight flat runway + Auto-Taxi to Runway Block)
 # ------------------------------------------------------------------------------
 landing:
   min-rollout-speed-bps: 8.0
-  target-rollout-distance: 1700.0
+  target-rollout-distance: 1250.0
   reference-touchdown-speed-bps: 32.0
   coast-decel-multiplier: 0.75
   stop-speed-bps: 2.2
