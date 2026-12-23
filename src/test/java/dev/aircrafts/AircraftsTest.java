@@ -199,6 +199,20 @@ class AircraftsTest {
     }
 
     @Test
+    void runwayBuilderDefaultsAre2500mWidebodyAndPatternValid() {
+        assertEquals(2500, dev.aircrafts.runway.RunwayPattern.DEFAULT_LENGTH);
+        assertEquals(35, dev.aircrafts.runway.RunwayPattern.DEFAULT_WIDTH);
+        assertEquals(3, dev.aircrafts.runway.RunwayPattern.SHOULDER_WIDTH);
+        int halfW = dev.aircrafts.runway.RunwayPattern.DEFAULT_WIDTH / 2;
+        assertEquals(org.bukkit.Material.WHITE_CONCRETE,
+                dev.aircrafts.runway.RunwayPattern.surfaceMaterialAt(500, halfW - 1, 2500, halfW,
+                        dev.aircrafts.runway.RunwayPattern.CardinalHeading.NORTH));
+        assertEquals(org.bukkit.Material.GRAY_CONCRETE,
+                dev.aircrafts.runway.RunwayPattern.surfaceMaterialAt(500, halfW + 2, 2500, halfW,
+                        dev.aircrafts.runway.RunwayPattern.CardinalHeading.NORTH));
+    }
+
+    @Test
     void landingRolloutAndAutopilotAndBlueMapMathWorkCorrectly() {
         double brakeDecel = FlightMath.computeLandingBrakeDecel(32.0, 32.0, 2.2, 1250.0);
         double estStop = FlightMath.estimateStoppingDistance(32.0, 2.2, brakeDecel);

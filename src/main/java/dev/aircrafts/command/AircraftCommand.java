@@ -192,6 +192,13 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             }
             case "status", "info" -> cockpitMenu.openStatusDialog(player);
             case "runway" -> handleRunwayBuild(player, args);
+            case "undo" -> {
+                if (!player.hasPermission("aircrafts.runway.build")) {
+                    player.sendMessage(Component.text("[Runway Undo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                    return true;
+                }
+                runwayBuilder.undoLastBuild(player);
+            }
             case "block", "blocks" -> {
                 String name = args.length >= 2 ? args[1] : null;
                 RunwayType role = args.length >= 3 ? RunwayType.parseOrDefault(args[2], RunwayType.BOTH) : RunwayType.BOTH;
@@ -243,13 +250,17 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             runwayBuilder.cancelBuild(player);
             return;
         }
+        if (args.length >= 2 && args[1].equalsIgnoreCase("undo")) {
+            runwayBuilder.undoLastBuild(player);
+            return;
+        }
         int len = RunwayPattern.DEFAULT_LENGTH;
         int wid = RunwayPattern.DEFAULT_WIDTH;
         try {
             if (args.length >= 2) len = Integer.parseInt(args[1]);
             if (args.length >= 3) wid = Integer.parseInt(args[2]);
         } catch (NumberFormatException ex) {
-            player.sendMessage(Component.text("[Runway] Usage: /aircraft runway [length=2000] [width=21] | cancel", NamedTextColor.RED));
+            player.sendMessage(Component.text("[Runway] Usage: /aircraft runway [length=2500] [width=35] | cancel | undo", NamedTextColor.RED));
             return;
         }
         runwayBuilder.startBuild(player, len, wid);
@@ -292,7 +303,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         player.sendMessage(Component.text("/aircraft spawn [callsign] — Spawn Short Boeing 787 (10 passenger seats)", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft board [cockpit|cabin] | /aircraft exit — Enter/exit cockpit or cabin", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft takeoff | land | taxi | abort | throttle <0-100> | autopilot [x y z]", NamedTextColor.WHITE));
-        player.sendMessage(Component.text("/aircraft inventory | fuel | passengers | runway [2000] | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
+        player.sendMessage(Component.text("/aircraft inventory | fuel | passengers | runway [2500] [35] | undo | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
     }
 
     @Override
@@ -301,7 +312,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             return filterPrefix(args[0], List.of(
                     "cockpit", "spawn", "remove", "board", "exit",
                     "takeoff", "land", "taxi", "inventory", "abort", "throttle", "autopilot",
-                    "fuel", "oil", "passengers", "rings", "status", "runway", "block",
+                    "fuel", "oil", "passengers", "rings", "status", "runway", "undo", "block",
                     "runways", "gpws", "rpm", "reload"
             ));
         }
@@ -310,7 +321,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
                 case "board" -> filterPrefix(args[1], List.of("cockpit", "cabin"));
                 case "oil" -> filterPrefix(args[1], List.of("16", "64", "256", "1000"));
                 case "remove", "delete", "despawn" -> filterPrefix(args[1], List.of("all"));
-                case "runway" -> filterPrefix(args[1], List.of("2000", "2500", "cancel"));
+                case "runway" -> filterPrefix(args[1], List.of("2500", "3000", "undo", "cancel"));
                 case "runways" -> filterPrefix(args[1], List.of("list", "rename", "type", "delete"));
                 case "gpws" -> filterPrefix(args[1], List.of("test", "push"));
                 case "autopilot", "ap" -> filterPrefix(args[1], List.of("toggle"));

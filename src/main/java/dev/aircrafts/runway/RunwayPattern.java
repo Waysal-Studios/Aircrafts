@@ -9,13 +9,13 @@ import org.bukkit.Material;
  */
 public final class RunwayPattern {
 
-    public static final int DEFAULT_LENGTH = 2000;
-    public static final int DEFAULT_WIDTH = 21;
+    public static final int DEFAULT_LENGTH = 2500;
+    public static final int DEFAULT_WIDTH = 35;
     public static final int MIN_LENGTH = 100;
     public static final int MAX_LENGTH = 5000;
     public static final int MIN_WIDTH = 11;
-    public static final int MAX_WIDTH = 45;
-    public static final int SHOULDER_WIDTH = 2;
+    public static final int MAX_WIDTH = 65;
+    public static final int SHOULDER_WIDTH = 3;
     public static final int CLEAR_HEIGHT = 12;
 
     /**
@@ -241,16 +241,17 @@ public final class RunwayPattern {
 
         // 9. Aiming Point Markers (bold white blocks ~150m from each threshold)
         if (distFromNearestEnd >= 140 && distFromNearestEnd <= 165) {
-            if (absLat >= 4 && absLat <= Math.min(6, halfWidth - 2)) {
+            int aimOuter = Math.min(halfWidth >= 14 ? 8 : 6, halfWidth - 2);
+            if (absLat >= 4 && absLat <= aimOuter) {
                 return Material.WHITE_CONCRETE;
             }
         }
 
-        // 10. Touchdown Zone Markers (pairs of white bars at 75m, 230m, 310m, 390m)
+        // 10. Touchdown Zone Markers (pairs/triples of white bars at 75m, 230m, 310m, 390m)
         if (length >= 600) {
             for (int tdz : new int[]{75, 230, 310, 390}) {
                 if (distFromNearestEnd >= tdz && distFromNearestEnd <= tdz + 14) {
-                    if (absLat == 4 || absLat == 6) {
+                    if (absLat == 4 || absLat == 6 || (halfWidth >= 14 && absLat == 8)) {
                         return Material.WHITE_CONCRETE;
                     }
                 }

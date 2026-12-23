@@ -232,7 +232,7 @@ public final class CockpitMenu {
 
         actions.add(button(
                 Component.text("Runways & Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD),
-                Component.text("Get Start/End blocks, manage saved runways, or build 2000m runway", NamedTextColor.GRAY),
+                Component.text("Get Start/End blocks, manage saved runways, or build/undo 2.5km runway", NamedTextColor.GRAY),
                 150,
                 this::openRunwaysHubDialog
         ));
@@ -771,10 +771,23 @@ public final class CockpitMenu {
                 this::openGetRunwayBlocksDialog
         ));
         actions.add(button(
-                Component.text("Build 2000m Straight Runway", NamedTextColor.GOLD, TextDecoration.BOLD),
-                Component.text("Generate a realistic 2000-block ICAO runway ahead of you", NamedTextColor.GRAY),
+                Component.text("Build 2.5km Straight Runway", NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Generate a realistic 2500x35 widebody ICAO runway ahead of you", NamedTextColor.GRAY),
                 200,
                 this::openBuildRunwayDialog
+        ));
+        int undoCount = runwayBuilder.getUndoCount(player.getUniqueId());
+        actions.add(button(
+                Component.text("Undo Runway Build" + (undoCount > 0 ? " (" + undoCount + ")" : ""), NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Unbuild last runway and restore all affected terrain & blocks", NamedTextColor.GRAY),
+                200,
+                p -> {
+                    if (!p.hasPermission("aircrafts.runway.build")) {
+                        p.sendMessage(Component.text("[Runway Undo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                        return;
+                    }
+                    runwayBuilder.undoLastBuild(p);
+                }
         ));
         actions.add(button(
                 Component.text("Cancel Runway Build", NamedTextColor.RED),
@@ -865,7 +878,7 @@ public final class CockpitMenu {
                         .inputs(List.of(
                                 DialogInput.text("length", Component.text("Length (100-5000)", NamedTextColor.WHITE))
                                         .initial(String.valueOf(RunwayPattern.DEFAULT_LENGTH)).build(),
-                                DialogInput.text("width", Component.text("Width (11-45)", NamedTextColor.WHITE))
+                                DialogInput.text("width", Component.text("Width (11-65)", NamedTextColor.WHITE))
                                         .initial(String.valueOf(RunwayPattern.DEFAULT_WIDTH)).build()
                         ))
                         .canCloseWithEscape(true)
