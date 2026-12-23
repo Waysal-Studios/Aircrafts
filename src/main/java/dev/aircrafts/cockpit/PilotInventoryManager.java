@@ -4,10 +4,14 @@ import dev.aircrafts.AircraftsPlugin;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Sound;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
@@ -16,6 +20,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -34,10 +39,35 @@ public final class PilotInventoryManager {
         THROTTLE_DOWN,
         THROTTLE_UP,
         COCKPIT_MENU,
+        OPEN_INVENTORY,
         EXIT_COCKPIT
     }
 
     public static final int CENTER_COCKPIT_SLOT = 4;
+    public static final int INVENTORY_CHEST_SLOT = 7;
+
+    /** Custom InventoryHolder tagging the 54-slot chest view of a pilot's backed-up real game inventory. */
+    public static final class PilotRealInventoryHolder implements InventoryHolder {
+        private final UUID ownerId;
+        private Inventory inventory;
+
+        public PilotRealInventoryHolder(UUID ownerId) {
+            this.ownerId = ownerId;
+        }
+
+        public UUID getOwnerId() {
+            return ownerId;
+        }
+
+        private void setInventory(Inventory inventory) {
+            this.inventory = inventory;
+        }
+
+        @Override
+        public Inventory getInventory() {
+            return inventory;
+        }
+    }
 
     private record SavedInventory(
             ItemStack[] storage,
@@ -92,10 +122,129 @@ public final class PilotInventoryManager {
     }
 
     /**
-     * Restores the player's backed-up inventory and clears the disk crash-recovery file.
+     * Opens a 54-slot chest menu displaying the pilot's real backed-up game inventory
+     * (slots 0-35 main + hotbar, slots 45-48 armor, slot 49 offhand) so they can freely
+     * take or store items while onboard the aircraft.
+     */
+    public boolean openRealInventoryChest(Player player) {
+        UUID id = player.getUniqueId();
+        SavedInventory snapshot = activeBackups.get(id);
+        if (snapshot == null) {
+            player.sendMessage(Component.text("[Inventory] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("You are not currently in cockpit pilot mode — your normal inventory is already active!", NamedTextColor.YELLOW)));
+            return false;
+        }
+
+        PilotRealInventoryHolder holder = new PilotRealInventoryHolder(id);
+        Inventory gui = Bukkit.createInventory(holder, 54,
+                Component.text("✈ Your Real Game Inventory", NamedTextColor.DARK_AQUA, TextDecoration.BOLD));
+        holder.setInventory(gui);
+
+        ItemStack[] storage = snapshot.storage();
+        for (int i = 0; i < 36 && i < storage.length; i++) {
+            gui.setItem(i, storage[i] == null ? null : storage[i].clone());
+        }
+
+        ItemStack sep = makeSeparatorPane(Component.text("▲ Real Inventory | ▼ Armor (Helm-Boots) & Offhand", NamedTextColor.GRAY));
+        for (int s = 36; s <= 44; s++) {
+            gui.setItem(s, sep);
+        }
+
+        ItemStack[] armor = snapshot.armor();
+        // Bukkit armor array: [0]=boots, [1]=leggings, [2]=chestplate, [3]=helmet
+        if (armor.length > 3 && armor[3] != null) gui.setItem(45, armor[3].clone());
+        if (armor.length > 2 && armor[2] != null) gui.setItem(46, armor[2].clone());
+        if (armor.length > 1 && armor[1] != null) gui.setItem(47, armor[1].clone());
+        if (armor.length > 0 && armor[0] != null) gui.setItem(48, armor[0].clone());
+
+        ItemStack[] extra = snapshot.extra();
+        if (extra.length > 0 && extra[0] != null) {
+            gui.setItem(49, extra[0].clone());
+        }
+
+        ItemStack infoPane = makeSeparatorPane(Component.text("Real Inventory Auto-Saves on Close", NamedTextColor.GREEN));
+        for (int s = 50; s <= 53; s++) {
+            gui.setItem(s, infoPane);
+        }
+
+        player.openInventory(gui);
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            player.playSound(player.getLocation(), Sound.BLOCK_CHEST_OPEN, 0.7f, 1.05f);
+        }
+        return true;
+    }
+
+    public boolean isRealInventoryGui(Inventory inv) {
+        return inv != null && inv.getHolder() instanceof PilotRealInventoryHolder;
+    }
+
+    public boolean isLockedSeparatorSlot(int rawSlot) {
+        return (rawSlot >= 36 && rawSlot <= 44) || (rawSlot >= 50 && rawSlot <= 53);
+    }
+
+    /**
+     * Persists any edits made in the real-inventory chest GUI back into the pilot's active backup
+     * and crash-recovery disk file.
+     */
+    public void syncFromRealInventoryGui(Player player, Inventory gui) {
+        if (player == null || !isRealInventoryGui(gui)) return;
+        PilotRealInventoryHolder holder = (PilotRealInventoryHolder) gui.getHolder();
+        UUID id = holder.getOwnerId();
+        SavedInventory current = activeBackups.get(id);
+        if (current == null) return;
+
+        ItemStack[] storage = new ItemStack[36];
+        for (int i = 0; i < 36; i++) {
+            ItemStack item = gui.getItem(i);
+            storage[i] = (item == null || item.getType().isAir() || isControlItem(item)) ? null : item.clone();
+        }
+
+        ItemStack[] armor = new ItemStack[Math.max(4, current.armor().length)];
+        armor[3] = sanitizeRealItem(gui.getItem(45));
+        armor[2] = sanitizeRealItem(gui.getItem(46));
+        armor[1] = sanitizeRealItem(gui.getItem(47));
+        armor[0] = sanitizeRealItem(gui.getItem(48));
+
+        ItemStack[] extra = cloneArray(current.extra());
+        if (extra.length == 0) {
+            extra = new ItemStack[1];
+        }
+        extra[0] = sanitizeRealItem(gui.getItem(49));
+
+        SavedInventory updated = new SavedInventory(storage, armor, extra, current.heldSlot());
+        activeBackups.put(id, updated);
+        saveSnapshotToDisk(id, updated);
+    }
+
+    private ItemStack sanitizeRealItem(ItemStack item) {
+        if (item == null || item.getType().isAir() || isControlItem(item)) {
+            return null;
+        }
+        return item.clone();
+    }
+
+    private static ItemStack makeSeparatorPane(Component name) {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta meta = pane.getItemMeta();
+        if (meta != null) {
+            meta.displayName(name.decoration(TextDecoration.ITALIC, false));
+            pane.setItemMeta(meta);
+        }
+        return pane;
+    }
+
+    /**
+     * Restores the player's backed-up inventory (merging back any non-control items taken or picked up
+     * during the flight so nothing is ever lost) and clears the disk crash-recovery file.
      */
     public void restoreInventory(Player player) {
         UUID id = player.getUniqueId();
+        Inventory openTop = player.getOpenInventory().getTopInventory();
+        if (isRealInventoryGui(openTop)) {
+            syncFromRealInventoryGui(player, openTop);
+            player.closeInventory();
+        }
+
         SavedInventory snapshot = activeBackups.remove(id);
         if (snapshot == null) {
             snapshot = loadSnapshotFromDisk(id);
@@ -103,13 +252,36 @@ public final class PilotInventoryManager {
         if (snapshot == null) {
             return;
         }
+
+        // Preserve any non-control items the pilot took out of their real inventory chest or picked up
         PlayerInventory inv = player.getInventory();
+        List<ItemStack> carryOver = new ArrayList<>();
+        collectNonControlItems(inv.getStorageContents(), carryOver);
+        collectNonControlItems(inv.getArmorContents(), carryOver);
+        collectNonControlItems(inv.getExtraContents(), carryOver);
+
         inv.clear();
         inv.setStorageContents(cloneArray(snapshot.storage()));
         inv.setArmorContents(cloneArray(snapshot.armor()));
         inv.setExtraContents(cloneArray(snapshot.extra()));
         inv.setHeldItemSlot(Math.max(0, Math.min(8, snapshot.heldSlot())));
+
+        for (ItemStack extraItem : carryOver) {
+            Map<Integer, ItemStack> overflow = inv.addItem(extraItem);
+            for (ItemStack drop : overflow.values()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), drop);
+            }
+        }
         deleteSnapshotFile(id);
+    }
+
+    private void collectNonControlItems(ItemStack[] items, List<ItemStack> out) {
+        if (items == null) return;
+        for (ItemStack item : items) {
+            if (item != null && !item.getType().isAir() && !isControlItem(item)) {
+                out.add(item.clone());
+            }
+        }
     }
 
     /**
@@ -186,6 +358,14 @@ public final class PilotInventoryManager {
                 List.of(
                         Component.text("Right-click to open the Vanilla Cockpit Menu", NamedTextColor.YELLOW),
                         Component.text("W/S = Pitch Up/Down • A/D = Steer", NamedTextColor.GRAY)
+                )));
+
+        // Slot 7 (Key 8): Real Game Inventory Chest
+        inv.setItem(INVENTORY_CHEST_SLOT, makeControlItem(Material.CHEST, ControlAction.OPEN_INVENTORY,
+                Component.text("Real Inventory", NamedTextColor.GOLD, TextDecoration.BOLD),
+                List.of(
+                        Component.text("Right-click to access your real game inventory", NamedTextColor.YELLOW),
+                        Component.text("Take or store items freely while onboard", NamedTextColor.GRAY)
                 )));
 
         // Slot 8 (Key 9): Leave Cockpit

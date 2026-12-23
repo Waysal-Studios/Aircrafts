@@ -41,8 +41,9 @@ class AircraftsTest {
             assertTrue(seat.localZ() < AircraftSeatLayout.PILOT_SEAT.localZ());
         }
         assertEquals(4, PilotInventoryManager.CENTER_COCKPIT_SLOT);
-        assertEquals(4, PilotInventoryManager.ControlAction.values().length,
-                "Pilot hotbar should only have 4 controls: Throttle Down, Throttle Up, Cockpit Menu, Leave Cockpit");
+        assertEquals(7, PilotInventoryManager.INVENTORY_CHEST_SLOT);
+        assertEquals(5, PilotInventoryManager.ControlAction.values().length,
+                "Pilot hotbar should have 5 controls: Throttle Down, Throttle Up, Cockpit Menu, Real Inventory Chest, Leave Cockpit");
     }
 
     @Test
@@ -168,16 +169,33 @@ class AircraftsTest {
     }
 
     @Test
-    void zeroChestMenusUsedAnywhereInSource() throws Exception {
-        Path srcDir = Path.of("src/main/java");
-        assertTrue(Files.isDirectory(srcDir));
-        try (var walk = Files.walk(srcDir)) {
-            for (Path p : walk.filter(f -> f.toString().endsWith(".java")).toList()) {
-                String content = Files.readString(p, StandardCharsets.UTF_8);
-                assertFalse(content.contains("createInventory("),
-                        "Chest inventory GUI found in " + p + " — must use Vanilla Server Dialogs only!");
-            }
-        }
+    void cockpitDialogsUseNoChestMenusAndRealInventoryControlExists() throws Exception {
+        Path cockpitMenuPath = Path.of("src/main/java/dev/aircrafts/cockpit/CockpitMenu.java");
+        assertTrue(Files.exists(cockpitMenuPath));
+        String content = Files.readString(cockpitMenuPath, StandardCharsets.UTF_8);
+        assertFalse(content.contains("createInventory("),
+                "CockpitMenu must use Vanilla Server Dialogs only (only PilotInventoryManager opens the real-inventory chest GUI)!");
+        assertNotNull(dev.aircrafts.cockpit.PilotInventoryManager.ControlAction.valueOf("OPEN_INVENTORY"));
+    }
+
+    @Test
+    void autoTaxiOtherSidePicksOppositeEndAndLinesUpForTakeoff() {
+        dev.aircrafts.runway.SavedRunway rwy = new dev.aircrafts.runway.SavedRunway(
+                "BoscoNation1", "world", dev.aircrafts.runway.RunwayType.BOTH,
+                true, 0.0, 64.0, 0.0,
+                true, 0.0, 64.0, 2000.0);
+
+        // Parked near Start (0, 0) -> should taxi to End (0, 2000) and line up facing back toward Start (yaw=180 / RWY 36)
+        var fromStart = dev.aircrafts.flight.AircraftManager.computeOtherSideTarget(rwy, 0.0, 10.0);
+        assertEquals(2000.0, fromStart.targetZ(), 0.01);
+        assertEquals(1990.0, fromStart.distanceBlocks(), 0.01);
+        assertEquals(rwy.getHeadingYaw(true), fromStart.arrivalYaw(), 0.1f);
+
+        // Parked near End (0, 2000) -> should taxi to Start (0, 0) and line up facing back toward End (yaw=0 / RWY 18)
+        var fromEnd = dev.aircrafts.flight.AircraftManager.computeOtherSideTarget(rwy, 0.0, 1980.0);
+        assertEquals(0.0, fromEnd.targetZ(), 0.01);
+        assertEquals(1980.0, fromEnd.distanceBlocks(), 0.01);
+        assertEquals(rwy.getHeadingYaw(false), fromEnd.arrivalYaw(), 0.1f);
     }
 
     @Test

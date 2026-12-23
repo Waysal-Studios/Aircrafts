@@ -170,6 +170,17 @@ public final class CockpitMenu {
                     150,
                     aircraftManager::startLandingApproach
             ));
+            var otherSideOpt = aircraftManager.findOtherSideOfRunway(ac);
+            String taxiTooltip = otherSideOpt
+                    .map(t -> String.format("Auto-taxi %.0fm to the other side of %s (RWY %s)",
+                            t.distanceBlocks(), t.runwayName(), t.designation()))
+                    .orElse("Auto-taxi automatically to the opposite side of your runway");
+            actions.add(button(
+                    Component.text("Auto-Taxi Other Side", NamedTextColor.YELLOW, TextDecoration.BOLD),
+                    Component.text(taxiTooltip, NamedTextColor.GRAY),
+                    150,
+                    aircraftManager::startAutoTaxiToOtherSide
+            ));
             actions.add(button(
                     Component.text("Autopilot & Flight Plan", NamedTextColor.AQUA, TextDecoration.BOLD),
                     Component.text("Toggle AP, set XYZ, or pick Takeoff & Landing Runways + Sides", NamedTextColor.GRAY),
@@ -237,7 +248,7 @@ public final class CockpitMenu {
 
         actions.add(button(
                 Component.text("Miscellaneous", NamedTextColor.GRAY, TextDecoration.BOLD),
-                Component.text("Spawn/Remove 787, Test GPWS, Push Pack to RPM, Reload Config", NamedTextColor.GRAY),
+                Component.text("Real Inventory, Spawn/Remove 787, Test GPWS, Push Pack, Reload", NamedTextColor.GRAY),
                 150,
                 this::openMiscellaneousDialog
         ));
@@ -272,6 +283,13 @@ public final class CockpitMenu {
         AircraftsConfig config = plugin.getPluginConfig();
         Boeing787Aircraft ac = resolveTargetAircraft(player);
         List<ActionButton> actions = new ArrayList<>();
+
+        actions.add(button(
+                Component.text("Real Inventory (Chest)", NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Open your real backed-up game inventory chest menu while piloting", NamedTextColor.GRAY),
+                170,
+                p -> Bukkit.getScheduler().runTask(plugin, () -> pilotInventoryManager.openRealInventoryChest(p))
+        ));
 
         actions.add(button(
                 Component.text("Spawn Boeing 787", NamedTextColor.GREEN, TextDecoration.BOLD),

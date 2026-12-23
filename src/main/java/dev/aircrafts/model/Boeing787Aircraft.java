@@ -107,11 +107,12 @@ public final class Boeing787Aircraft {
     private boolean autolandTerrainHold = false;
     private boolean autolandFlaring = false;
 
-    // Post-landing taxi to destination runway block
+    // Post-landing / runway-reposition auto-taxi target
     private double taxiTargetX;
     private double taxiTargetY;
     private double taxiTargetZ;
     private String taxiTargetLabel;
+    private Float taxiArrivalYaw;
     private boolean taxiTargetSet = false;
 
     // GPWS & 3D Route Navigation Rings state
@@ -896,21 +897,28 @@ public final class Boeing787Aircraft {
     public void setAutolandFlaring(boolean b) { this.autolandFlaring = b; }
 
     public void setTaxiTarget(double x, double y, double z, String label) {
+        setTaxiTarget(x, y, z, label, null);
+    }
+
+    public void setTaxiTarget(double x, double y, double z, String label, Float arrivalYaw) {
         this.taxiTargetX = x;
         this.taxiTargetY = y;
         this.taxiTargetZ = z;
         this.taxiTargetLabel = label;
+        this.taxiArrivalYaw = arrivalYaw;
         this.taxiTargetSet = true;
     }
     public void clearTaxiTarget() {
         this.taxiTargetSet = false;
         this.taxiTargetLabel = null;
+        this.taxiArrivalYaw = null;
     }
     public boolean isTaxiTargetSet() { return taxiTargetSet; }
     public double getTaxiTargetX() { return taxiTargetX; }
     public double getTaxiTargetY() { return taxiTargetY; }
     public double getTaxiTargetZ() { return taxiTargetZ; }
     public String getTaxiTargetLabel() { return taxiTargetLabel; }
+    public Float getTaxiArrivalYaw() { return taxiArrivalYaw; }
 
     public long getLastGpwsAudioTick() { return lastGpwsAudioTick; }
     public void setLastGpwsAudioTick(long t) { this.lastGpwsAudioTick = t; }

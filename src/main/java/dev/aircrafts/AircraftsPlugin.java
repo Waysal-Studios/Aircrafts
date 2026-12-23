@@ -60,7 +60,7 @@ public final class AircraftsPlugin extends JavaPlugin {
                 oilFuelManager, cockpitMenu, runwayRegistry);
         getServer().getPluginManager().registerEvents(listener, this);
 
-        AircraftCommand cmd = new AircraftCommand(this, aircraftManager, oilFuelManager, cockpitMenu,
+        AircraftCommand cmd = new AircraftCommand(this, aircraftManager, pilotInventoryManager, oilFuelManager, cockpitMenu,
                 runwayRegistry, runwayBuilder, resourcePackInstaller);
         PluginCommand pluginCmd = getCommand("aircraft");
         if (pluginCmd != null) {

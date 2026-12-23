@@ -2,6 +2,7 @@ package dev.aircrafts.command;
 
 import dev.aircrafts.AircraftsPlugin;
 import dev.aircrafts.cockpit.CockpitMenu;
+import dev.aircrafts.cockpit.PilotInventoryManager;
 import dev.aircrafts.flight.AircraftManager;
 import dev.aircrafts.fuel.OilFuelManager;
 import dev.aircrafts.hud.AircraftHud;
@@ -32,6 +33,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
 
     private final AircraftsPlugin plugin;
     private final AircraftManager aircraftManager;
+    private final PilotInventoryManager pilotInventoryManager;
     private final OilFuelManager oilFuelManager;
     private final CockpitMenu cockpitMenu;
     private final RunwayRegistry runwayRegistry;
@@ -39,11 +41,13 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
     private final AircraftResourcePackInstaller resourcePackInstaller;
 
     public AircraftCommand(AircraftsPlugin plugin, AircraftManager aircraftManager,
+                           PilotInventoryManager pilotInventoryManager,
                            OilFuelManager oilFuelManager,
                            CockpitMenu cockpitMenu, RunwayRegistry runwayRegistry,
                            RunwayBuilder runwayBuilder, AircraftResourcePackInstaller resourcePackInstaller) {
         this.plugin = plugin;
         this.aircraftManager = aircraftManager;
+        this.pilotInventoryManager = pilotInventoryManager;
         this.oilFuelManager = oilFuelManager;
         this.cockpitMenu = cockpitMenu;
         this.runwayRegistry = runwayRegistry;
@@ -141,6 +145,8 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             }
             case "takeoff" -> aircraftManager.startTakeoffRoll(player);
             case "land", "approach" -> aircraftManager.startLandingApproach(player);
+            case "taxi", "autotaxi" -> aircraftManager.startAutoTaxiToOtherSide(player);
+            case "inventory", "inv", "bag", "realinv" -> pilotInventoryManager.openRealInventoryChest(player);
             case "abort", "stop" -> aircraftManager.abortFlightOperation(player);
             case "throttle", "thr" -> {
                 if (args.length >= 2) {
@@ -285,8 +291,8 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         player.sendMessage(Component.text("/aircraft — Open Vanilla Glass Cockpit Menu", NamedTextColor.YELLOW));
         player.sendMessage(Component.text("/aircraft spawn [callsign] — Spawn Short Boeing 787 (10 passenger seats)", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft board [cockpit|cabin] | /aircraft exit — Enter/exit cockpit or cabin", NamedTextColor.WHITE));
-        player.sendMessage(Component.text("/aircraft takeoff | land | abort | throttle <0-100> | autopilot [x y z]", NamedTextColor.WHITE));
-        player.sendMessage(Component.text("/aircraft fuel | passengers | runway [2000] | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
+        player.sendMessage(Component.text("/aircraft takeoff | land | taxi | abort | throttle <0-100> | autopilot [x y z]", NamedTextColor.WHITE));
+        player.sendMessage(Component.text("/aircraft inventory | fuel | passengers | runway [2000] | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
     }
 
     @Override
@@ -294,7 +300,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             return filterPrefix(args[0], List.of(
                     "cockpit", "spawn", "remove", "board", "exit",
-                    "takeoff", "land", "abort", "throttle", "autopilot",
+                    "takeoff", "land", "taxi", "inventory", "abort", "throttle", "autopilot",
                     "fuel", "oil", "passengers", "rings", "status", "runway", "block",
                     "runways", "gpws", "rpm", "reload"
             ));

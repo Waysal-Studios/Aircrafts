@@ -28,6 +28,8 @@ import org.bukkit.event.entity.EntityDismountEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -179,12 +181,13 @@ public final class AircraftListener implements Listener {
             case THROTTLE_DOWN -> aircraftManager.adjustThrottle(player, -10.0);
             case THROTTLE_UP -> aircraftManager.adjustThrottle(player, 10.0);
             case COCKPIT_MENU -> cockpitMenu.openCockpit(player);
+            case OPEN_INVENTORY -> pilotInventoryManager.openRealInventoryChest(player);
             case EXIT_COCKPIT -> aircraftManager.exitAircraft(player, false);
         }
     }
 
     // -------------------------------------------------------------------------
-    // 3. Protect ONLY the 4 Cockpit Control Items (Other items work & drop normally!)
+    // 3. Protect ONLY the Cockpit Control Items & Sync Pilot Real Inventory Chest
     // -------------------------------------------------------------------------
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -197,6 +200,44 @@ public final class AircraftListener implements Listener {
         }
         if (touchesControl) {
             event.setCancelled(true);
+            return;
+        }
+
+        var top = event.getView().getTopInventory();
+        if (pilotInventoryManager.isRealInventoryGui(top)) {
+            int rawSlot = event.getRawSlot();
+            if (rawSlot >= 0 && rawSlot < top.getSize() && pilotInventoryManager.isLockedSeparatorSlot(rawSlot)) {
+                event.setCancelled(true);
+                return;
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> pilotInventoryManager.syncFromRealInventoryGui(p, top));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (!(event.getWhoClicked() instanceof Player p)) return;
+        if (pilotInventoryManager.isControlItem(event.getOldCursor())) {
+            event.setCancelled(true);
+            return;
+        }
+        var top = event.getView().getTopInventory();
+        if (pilotInventoryManager.isRealInventoryGui(top)) {
+            for (int rawSlot : event.getRawSlots()) {
+                if (rawSlot >= 0 && rawSlot < top.getSize() && pilotInventoryManager.isLockedSeparatorSlot(rawSlot)) {
+                    event.setCancelled(true);
+                    return;
+                }
+            }
+            Bukkit.getScheduler().runTask(plugin, () -> pilotInventoryManager.syncFromRealInventoryGui(p, top));
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClose(InventoryCloseEvent event) {
+        if (!(event.getPlayer() instanceof Player p)) return;
+        if (pilotInventoryManager.isRealInventoryGui(event.getInventory())) {
+            pilotInventoryManager.syncFromRealInventoryGui(p, event.getInventory());
         }
     }
 

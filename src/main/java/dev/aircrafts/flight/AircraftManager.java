@@ -349,7 +349,7 @@ public final class AircraftManager {
 
         player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                 .append(Component.text("Entered Boeing 787 " + ac.getCallsign() + " cockpit! ", NamedTextColor.GREEN))
-                .append(Component.text("W/S = Pitch Up/Down, A/D = Steer, Hotbar = Throttle Down / Throttle Up / Cockpit (Center) / Leave Cockpit.", NamedTextColor.YELLOW)));
+                .append(Component.text("W/S = Pitch Up/Down, A/D = Steer, Hotbar = Throttle Down / Up / Cockpit (Center) / Real Inventory (Chest) / Leave Cockpit.", NamedTextColor.YELLOW)));
         if (plugin.getPluginConfig().isSoundsEnabled()) {
             player.playSound(player.getLocation(), Sound.BLOCK_IRON_DOOR_CLOSE, 0.8f, 1.2f);
         }
@@ -559,6 +559,122 @@ public final class AircraftManager {
         if (plugin.getPluginConfig().isSoundsEnabled()) {
             playOccupantsSound(ac, Sound.BLOCK_PISTON_EXTEND, 0.8f, 0.8f);
         }
+    }
+
+    public record RunwayOtherSideTarget(
+            String runwayName,
+            String designation,
+            double targetX,
+            double targetY,
+            double targetZ,
+            double distanceBlocks,
+            float arrivalYaw
+    ) {}
+
+    /**
+     * Resolves the opposite end of the runway the aircraft is currently on or closest to
+     * (checking selected takeoff/landing runway first, then nearest complete saved runway in the same world).
+     */
+    public Optional<RunwayOtherSideTarget> findOtherSideOfRunway(Boeing787Aircraft ac) {
+        if (ac == null || ac.getWorld() == null) return Optional.empty();
+        String worldName = ac.getWorld().getName();
+
+        SavedRunway chosen = null;
+        double bestEdgeDist = Double.MAX_VALUE;
+
+        // 1. Prefer the runway the aircraft is physically closest to (if within 120m of either end or along it)
+        for (SavedRunway rwy : runwayRegistry.getCompleteRunwaysInWorld(worldName)) {
+            double dStart = Math.hypot(rwy.getStartX() - ac.getX(), rwy.getStartZ() - ac.getZ());
+            double dEnd = Math.hypot(rwy.getEndX() - ac.getX(), rwy.getEndZ() - ac.getZ());
+            double minEndDist = Math.min(dStart, dEnd);
+            double along = FlightMath.alongTrackDistance(
+                    rwy.getStartX(), rwy.getStartZ(), rwy.getHeadingYaw(false), ac.getX(), ac.getZ());
+            double lateral = FlightMath.lateralCenterlineDrift(
+                    rwy.getStartX(), rwy.getStartZ(), rwy.getHeadingYaw(false), ac.getX(), ac.getZ());
+            boolean onCorridor = along >= -120.0 && along <= rwy.getLength() + 120.0 && lateral <= 120.0;
+            double score = onCorridor ? lateral : (minEndDist + 500.0);
+            if (score < bestEdgeDist && (onCorridor || minEndDist <= 250.0)) {
+                bestEdgeDist = score;
+                chosen = rwy;
+            }
+        }
+
+        // 2. Fallback to selected takeoff or destination runway in the same world
+        if (chosen == null && ac.getSelectedTakeoffRunwayName() != null) {
+            SavedRunway rwy = runwayRegistry.getRunway(ac.getSelectedTakeoffRunwayName()).orElse(null);
+            if (rwy != null && rwy.isComplete() && worldName.equals(rwy.getWorldName())) {
+                chosen = rwy;
+            }
+        }
+        if (chosen == null && ac.getDestinationRunwayName() != null) {
+            SavedRunway rwy = runwayRegistry.getRunway(ac.getDestinationRunwayName()).orElse(null);
+            if (rwy != null && rwy.isComplete() && worldName.equals(rwy.getWorldName())) {
+                chosen = rwy;
+            }
+        }
+
+        if (chosen == null) return Optional.empty();
+        return Optional.of(computeOtherSideTarget(chosen, ac.getX(), ac.getZ()));
+    }
+
+    public static RunwayOtherSideTarget computeOtherSideTarget(SavedRunway rwy, double curX, double curZ) {
+        double dStart = Math.hypot(rwy.getStartX() - curX, rwy.getStartZ() - curZ);
+        double dEnd = Math.hypot(rwy.getEndX() - curX, rwy.getEndZ() - curZ);
+        // Go to whichever end is farther away (the opposite side of the runway!)
+        boolean targetIsEnd = dEnd >= dStart;
+        double tx = targetIsEnd ? rwy.getEndX() : rwy.getStartX();
+        double ty = targetIsEnd ? rwy.getEndY() : rwy.getStartY();
+        double tz = targetIsEnd ? rwy.getEndZ() : rwy.getStartZ();
+        double dist = targetIsEnd ? dEnd : dStart;
+        // Once arrived at the other end, line up nose facing back down the runway ready for takeoff!
+        boolean reverseTakeoffFromTarget = targetIsEnd;
+        float arrivalYaw = rwy.getHeadingYaw(reverseTakeoffFromTarget);
+        String designation = rwy.getDesignation(reverseTakeoffFromTarget);
+        return new RunwayOtherSideTarget(rwy.getName(), designation, tx, ty, tz, dist, arrivalYaw);
+    }
+
+    public boolean startAutoTaxiToOtherSide(Player pilot) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("You must be seated in the Boeing 787 cockpit to auto-taxi!", NamedTextColor.RED)));
+            return false;
+        }
+        if (ac.getPhase() != FlightPhase.PARKED && ac.getPhase() != FlightPhase.TAXIING) {
+            pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Auto-taxi can only be started while parked or taxiing on the ground!", NamedTextColor.RED)));
+            return false;
+        }
+
+        Optional<RunwayOtherSideTarget> targetOpt = findOtherSideOfRunway(ac);
+        if (targetOpt.isEmpty()) {
+            pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("No saved runway found nearby! Place Start & End blocks (/aircraft block <name>) or select a runway in Autopilot.", NamedTextColor.YELLOW)));
+            return false;
+        }
+
+        RunwayOtherSideTarget target = targetOpt.get();
+        if (target.distanceBlocks() < 6.0) {
+            pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                    .append(Component.text("Already at " + target.runwayName() + " (RWY " + target.designation() + ")!", NamedTextColor.GREEN)));
+            return false;
+        }
+
+        String label = target.runwayName() + " Other Side (RWY " + target.designation() + ")";
+        ac.setTaxiTarget(target.targetX(), target.targetY(), target.targetZ(), label, target.arrivalYaw());
+        ac.setPhase(FlightPhase.TAXIING, currentTick);
+        ac.setAutopilotEnabled(false);
+        ac.setAutolandRolloutActive(false);
+        ac.setAirbrakeActive(false);
+        ac.setLandingGearDeployed(true);
+
+        broadcastOccupants(ac, Component.text("[Auto-Taxi] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                .append(Component.text(String.format("Taxiing %.0fm to %s... (Press S or click Abort to stop)",
+                        target.distanceBlocks(), label), NamedTextColor.AQUA)));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            playOccupantsSound(ac, Sound.BLOCK_NOTE_BLOCK_PLING, 0.7f, 1.35f);
+        }
+        return true;
     }
 
     public void abortFlightOperation(Player pilot) {
@@ -1364,16 +1480,38 @@ public final class AircraftManager {
             ac.resetToParked(currentTick);
             return;
         }
+
+        // Allow pilot to stop auto-taxi cleanly by pressing S (reverse/brake)
+        Player pilot = ac.getPilot();
+        if (pilot != null && pilot.getCurrentInput().isBackward()) {
+            ac.resetToParked(currentTick);
+            broadcastOccupants(ac, Component.text("[Auto-Taxi] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Auto-taxi stopped by pilot.", NamedTextColor.YELLOW)));
+            return;
+        }
+
+        double distRemaining = Math.hypot(ac.getTaxiTargetX() - ac.getX(), ac.getTaxiTargetZ() - ac.getZ());
+        // Brisk runway-reposition taxi speed for long stretches, slowing cleanly for final alignment
+        double baseTaxiSpeed = config.getLandingTaxiSpeedBps();
+        double effectiveTaxiSpeed = distRemaining > 45.0
+                ? Math.max(baseTaxiSpeed, 24.0)
+                : Math.max(baseTaxiSpeed, baseTaxiSpeed + (distRemaining / 45.0) * Math.max(0.0, 24.0 - baseTaxiSpeed));
+
         FlightMath.TaxiStepResult step = FlightMath.computeTaxiStep(
                 ac.getX(), ac.getZ(), ac.getYaw(),
                 ac.getTaxiTargetX(), ac.getTaxiTargetZ(),
-                config.getLandingTaxiSpeedBps(), 3.5
+                effectiveTaxiSpeed, 3.5
         );
         if (step.arrived()) {
             String label = ac.getTaxiTargetLabel();
+            Float arrivalYaw = ac.getTaxiArrivalYaw();
+            if (arrivalYaw != null) {
+                ac.setYaw(arrivalYaw);
+            }
             ac.resetToParked(currentTick);
+            saveAllAircrafts();
             broadcastOccupants(ac, Component.text("[Parked] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                    .append(Component.text("Arrived & parked at " + (label != null ? label : "destination runway block") + "!", NamedTextColor.GREEN)));
+                    .append(Component.text("Arrived & lined up at " + (label != null ? label : "destination runway block") + "!", NamedTextColor.GREEN)));
             if (config.isSoundsEnabled()) {
                 playOccupantsSound(ac, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.2f);
             }
@@ -1384,6 +1522,12 @@ public final class AircraftManager {
         ac.setCurrentSpeedBps(step.speedBps());
         double nx = ac.getX() + step.horizontalVelocity().getX();
         double nz = ac.getZ() + step.horizontalVelocity().getZ();
+        int ncx = ((int) Math.floor(nx)) >> 4;
+        int ncz = ((int) Math.floor(nz)) >> 4;
+        if (!ac.getWorld().isChunkLoaded(ncx, ncz)) {
+            ac.getWorld().getChunkAtAsync(ncx, ncz);
+            return;
+        }
         Location probe = new Location(ac.getWorld(), nx, ac.getY(), nz, ac.getYaw(), 0f);
         RunwayAnalyzer.SurfaceCheck surf = RunwayAnalyzer.checkSurfaceUnder(probe, config);
         if (surf.validRunwaySurface() && !RunwayAnalyzer.hasImmediateObstacleAhead(probe, ac.getYaw())) {
