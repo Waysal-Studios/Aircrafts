@@ -92,7 +92,7 @@ class AircraftsTest {
         assertNotNull(in);
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
         assertEquals("Aircrafts", yaml.getString("name"));
-        assertEquals("26.4", yaml.getString("api-version"));
+        assertEquals("26.4.1", yaml.getString("api-version"));
         assertTrue(yaml.getStringList("softdepend").contains("ResourcePackManager"));
         assertTrue(yaml.getStringList("softdepend").contains("BlueMap"));
         assertNotNull(yaml.getConfigurationSection("commands.aircraft"));

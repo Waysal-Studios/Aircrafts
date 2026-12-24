@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "dev.aircrafts"
-version = "2.6.0-MC26.4"
+version = "2.6.1-MC26.4.1"
 
 java {
     toolchain {
@@ -18,10 +18,10 @@ repositories {
 }
 
 dependencies {
-    compileOnly("io.papermc.paper:paper-api:26.4.build.60-alpha")
+    compileOnly("io.papermc.paper:paper-api:26.4.1.build.88-beta")
     compileOnly("de.bluecolored:bluemap-api:2.8.4")
 
-    testImplementation("io.papermc.paper:paper-api:26.4.build.60-alpha")
+    testImplementation("io.papermc.paper:paper-api:26.4.1.build.88-beta")
     testImplementation("de.bluecolored:bluemap-api:2.8.4")
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")

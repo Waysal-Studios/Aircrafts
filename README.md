@@ -1,6 +1,6 @@
-# Aircrafts (PaperMC 26.4)
+# Aircrafts (PaperMC 26.4.1)
 
-Standalone PaperMC 26.4 Boeing 787 Dreamliner aircraft plugin with realistic flight physics, independent rigid-body flight (no Elytra required), 10 passenger seats + 1 cockpit seat, temporary pilot inventory swap & 4-icon hotbar controls, 100% Minecraft Vanilla Server Dialog cockpit menus (zero chest menus), craftable Aviation Oil Fuel (up to 25,000 tank capacity), 3D navigation route circles, GPWS terrain pull-up alerts, saved runways & 2000-block runway builder, ResourcePackManager auto-push, and 60 FPS BlueMap live tracking.
+Standalone PaperMC 26.4.1 Boeing 787 Dreamliner aircraft plugin with realistic flight physics, independent rigid-body flight (no Elytra required), 10 passenger seats + 1 cockpit seat, temporary pilot inventory swap & 5-icon hotbar controls (including a Real Inventory chest button), Minecraft Vanilla Server Dialog cockpit menus, auto-taxi to the opposite runway end, craftable Aviation Oil Fuel (up to 25,000 tank capacity), 3D navigation route circles, GPWS terrain pull-up alerts, saved runways & 2.5km widebody runway builder with full block-recovering undo, ResourcePackManager auto-push, and 60 FPS BlueMap live tracking.
 
 ## Features
 - **Short Boeing 787 Dreamliner 3D Model & Resource Pack:** Automatically packages `Aircrafts-Boeing787.zip` (3D ground/airborne models, custom Boeing 787 texture, Aviation Oil Fuel canister texture, and GPWS voice audio) into `plugins/ResourcePackManager/mixer/` and reloads ResourcePackManager on startup.
