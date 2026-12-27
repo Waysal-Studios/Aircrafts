@@ -10,7 +10,7 @@ commands:
   aircraft:
     description: Spawn, board, refuel, and control Boeing 787 aircraft and runways
     aliases: [airplane, plane, b787, ac, aircrafts]
-    usage: /airplane [cockpit|spawn|remove|board|exit|takeoff|land|taxi|inventory|abort|throttle|autopilot|fuel|oil|passengers|rings|runway|undo|block|runways|gpws|status|reload]
+    usage: /airplane [cockpit|spawn|remove|board|exit|takeoff|land|taxi|inventory|hud|abort|throttle|autopilot|fuel|oil|passengers|rings|runway|undo|block|runways|gpws|status|reload]
     permission: aircrafts.use
 
 permissions:

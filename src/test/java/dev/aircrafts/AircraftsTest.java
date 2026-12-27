@@ -213,6 +213,21 @@ class AircraftsTest {
     }
 
     @Test
+    void cockpitHudCompassCardinalAndFuelEnduranceFormatCleanly() {
+        assertEquals("N", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(0.0));
+        assertEquals("NE", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(45.0));
+        assertEquals("E", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(90.0));
+        assertEquals("S", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(180.0));
+        assertEquals("W", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(270.0));
+        assertEquals("N", dev.aircrafts.hud.CockpitScoreboardHud.formatCompassCardinal(359.0));
+
+        assertEquals("0m", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(0.0));
+        assertEquals("45s", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(45.0));
+        assertEquals("12m", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(720.0));
+        assertEquals("2h05m", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(7500.0));
+    }
+
+    @Test
     void landingRolloutAndAutopilotAndBlueMapMathWorkCorrectly() {
         double brakeDecel = FlightMath.computeLandingBrakeDecel(32.0, 32.0, 2.2, 1250.0);
         double estStop = FlightMath.estimateStoppingDistance(32.0, 2.2, brakeDecel);

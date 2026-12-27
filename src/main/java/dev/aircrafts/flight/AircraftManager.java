@@ -4,6 +4,7 @@ import dev.aircrafts.AircraftsPlugin;
 import dev.aircrafts.cockpit.PilotInventoryManager;
 import dev.aircrafts.config.AircraftsConfig;
 import dev.aircrafts.hud.AircraftHud;
+import dev.aircrafts.hud.CockpitScoreboardHud;
 import dev.aircrafts.hud.RouteNavigationRenderer;
 import dev.aircrafts.model.AircraftSeatLayout;
 import dev.aircrafts.model.AircraftStorage;
@@ -57,6 +58,7 @@ public final class AircraftManager {
     private final AircraftsPlugin plugin;
     private final PilotInventoryManager pilotInventoryManager;
     private final RunwayRegistry runwayRegistry;
+    private final CockpitScoreboardHud scoreboardHud = new CockpitScoreboardHud();
     private final File aircraftsFile;
     private final Map<UUID, Boeing787Aircraft> aircraftById = new ConcurrentHashMap<>();
     private final Map<UUID, AircraftStorage.SavedAircraftRecord> pendingWorldAircrafts = new ConcurrentHashMap<>();
@@ -177,6 +179,7 @@ public final class AircraftManager {
     }
 
     public void despawnAll() {
+        scoreboardHud.clearAll();
         for (Boeing787Aircraft ac : new ArrayList<>(aircraftById.values())) {
             for (Player occ : ac.getAllOccupants()) {
                 if (ac.isPilot(occ)) {
@@ -188,6 +191,18 @@ public final class AircraftManager {
         }
         aircraftById.clear();
         playerToAircraft.clear();
+    }
+
+    public CockpitScoreboardHud getScoreboardHud() {
+        return scoreboardHud;
+    }
+
+    public boolean toggleCockpitHud(Player player) {
+        boolean enabled = scoreboardHud.toggleHudFor(player);
+        player.sendMessage(Component.text("[Cockpit HUD] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text("Real-time Glass Cockpit Scoreboard HUD "
+                        + (enabled ? "ENABLED" : "DISABLED") + ".", enabled ? NamedTextColor.GREEN : NamedTextColor.YELLOW)));
+        return enabled;
     }
 
     // -------------------------------------------------------------------------
@@ -251,6 +266,7 @@ public final class AircraftManager {
             boolean wasPilot = ac.isPilot(occ);
             ac.ejectPlayer(occ);
             playerToAircraft.remove(occ.getUniqueId());
+            scoreboardHud.hideFor(occ);
             if (wasPilot) {
                 pilotInventoryManager.restoreInventory(occ);
             }
@@ -424,6 +440,7 @@ public final class AircraftManager {
 
         ac.ejectPlayer(player);
         playerToAircraft.remove(player.getUniqueId());
+        scoreboardHud.hideFor(player);
 
         if (wasPilot) {
             pilotInventoryManager.restoreInventory(player);
@@ -456,6 +473,7 @@ public final class AircraftManager {
             ac.ejectPlayer(player);
         }
         playerToAircraft.remove(player.getUniqueId());
+        scoreboardHud.hideFor(player);
         if (wasPilot) {
             pilotInventoryManager.restoreInventory(player);
         }
@@ -895,11 +913,17 @@ public final class AircraftManager {
                 RouteNavigationRenderer.renderForAircraft(ac, destRwy, config);
             }
 
-            // Cockpit & Cabin HUD every 2 ticks (10Hz)
+            // Cockpit & Cabin HUD (ActionBar + Right-Side Glass Cockpit Scoreboard) every 2 ticks (10Hz)
             if (ac.isOccupied() && (currentTick - ac.getLastHudTick() >= 2L)) {
                 ac.setLastHudTick(currentTick);
                 AircraftHud.sendCockpitTelemetry(ac, config, runwayWarning, gpwsThreat);
+                scoreboardHud.updateForAircraft(ac, config, runwayWarning, gpwsThreat);
             }
+        }
+
+        // Periodically clean up scoreboards for any players no longer inside an aircraft
+        if (currentTick % 10L == 0L) {
+            scoreboardHud.cleanupNonOccupants(playerToAircraft.keySet());
         }
     }
 
@@ -1582,6 +1606,7 @@ public final class AircraftManager {
             boolean wasPilot = ac.isPilot(occ);
             ac.ejectPlayer(occ);
             playerToAircraft.remove(occ.getUniqueId());
+            scoreboardHud.hideFor(occ);
             if (wasPilot) {
                 pilotInventoryManager.restoreInventory(occ);
             }

@@ -291,6 +291,18 @@ public final class CockpitMenu {
                 p -> Bukkit.getScheduler().runTask(plugin, () -> pilotInventoryManager.openRealInventoryChest(p))
         ));
 
+        boolean hudOn = aircraftManager.getScoreboardHud().isHudEnabledFor(player.getUniqueId());
+        actions.add(button(
+                Component.text("Cockpit HUD: " + (hudOn ? "ON" : "OFF"),
+                        hudOn ? NamedTextColor.AQUA : NamedTextColor.GRAY, TextDecoration.BOLD),
+                Component.text("Toggle the real-time right-side Glass Cockpit Scoreboard HUD", NamedTextColor.GRAY),
+                170,
+                p -> {
+                    aircraftManager.toggleCockpitHud(p);
+                    openMiscellaneousDialog(p);
+                }
+        ));
+
         actions.add(button(
                 Component.text("Spawn Boeing 787", NamedTextColor.GREEN, TextDecoration.BOLD),
                 Component.text("Spawn a new Short Boeing 787 at your location", NamedTextColor.GRAY),
