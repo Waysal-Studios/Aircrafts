@@ -137,13 +137,13 @@ class AircraftsTest {
         byte[] ogg = entries.get("assets/aircrafts/sounds/gpws/terrain_pull_up.ogg");
         assertEquals("OggS", new String(ogg, 0, 4, StandardCharsets.US_ASCII));
 
-        // Verify both 3D models bake the 180-degree Y forward alignment into display.fixed (prevents rightRotation spin!)
+        // Verify both 3D models bake the 180-degree Y forward alignment into display.fixed and head (Bedrock Geyser)
         String groundJson = new String(entries.get("assets/aircrafts/models/item/boeing_787_ground.json"), StandardCharsets.UTF_8);
         String airborneJson = new String(entries.get("assets/aircrafts/models/item/boeing_787_airborne.json"), StandardCharsets.UTF_8);
-        assertTrue(groundJson.contains("\"fixed\"") && groundJson.contains("180"),
-                "Ground model must bake 180 deg Y fixed rotation");
-        assertTrue(airborneJson.contains("\"fixed\"") && airborneJson.contains("180"),
-                "Airborne model must bake 180 deg Y fixed rotation");
+        assertTrue(groundJson.contains("\"fixed\"") && groundJson.contains("\"head\"") && groundJson.contains("180"),
+                "Ground model must bake 180 deg Y fixed & head rotations");
+        assertTrue(airborneJson.contains("\"fixed\"") && airborneJson.contains("\"head\"") && airborneJson.contains("180"),
+                "Airborne model must bake 180 deg Y fixed & head rotations");
     }
 
     @Test

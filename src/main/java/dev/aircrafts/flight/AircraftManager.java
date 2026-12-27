@@ -271,6 +271,16 @@ public final class AircraftManager {
         return aircraftById.values();
     }
 
+    /**
+     * Reveals the Bedrock ArmorStand 3D mirrors of all loaded aircraft to a joining Bedrock (Geyser) player.
+     */
+    public void syncBedrockVisibilityFor(Player player) {
+        if (player == null || !player.isOnline()) return;
+        for (Boeing787Aircraft ac : aircraftById.values()) {
+            ac.showBedrockMirrorTo(plugin, player);
+        }
+    }
+
     public Boeing787Aircraft getAircraft(UUID aircraftId) {
         return aircraftId == null ? null : aircraftById.get(aircraftId);
     }

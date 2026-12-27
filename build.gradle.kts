@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "dev.aircrafts"
-version = "2.6.1-MC26.4.1"
+version = "2.6.2-MC26.4.1"
 
 java {
     toolchain {

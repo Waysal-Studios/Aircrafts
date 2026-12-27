@@ -4,7 +4,7 @@ main: dev.aircrafts.AircraftsPlugin
 api-version: '26.4.1'
 author: Aircrafts
 description: Standalone Boeing 787 Dreamliner aircraft plugin with 10 passenger seats, realistic flight physics, pilot hotbar swap, vanilla cockpit menus, 25,000 fuel tank, GPWS, BlueMap, and ResourcePackManager auto-push.
-softdepend: [BlueMap, ResourcePackManager]
+softdepend: [BlueMap, ResourcePackManager, floodgate]
 
 commands:
   aircraft:

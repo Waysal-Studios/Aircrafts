@@ -30,6 +30,7 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -332,10 +333,21 @@ public final class AircraftListener implements Listener {
         aircraftManager.onWorldLoaded(event.getWorld());
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onArmorStandManipulate(PlayerArmorStandManipulateEvent event) {
+        if (event.getRightClicked().getPersistentDataContainer().has(plugin.getAircraftIdKey(), PersistentDataType.STRING)) {
+            event.setCancelled(true);
+        }
+    }
+
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
-        pilotInventoryManager.recoverIfNeededOnJoin(event.getPlayer());
-        event.getPlayer().discoverRecipe(oilFuelManager.getOilRecipeKey());
+        Player player = event.getPlayer();
+        pilotInventoryManager.recoverIfNeededOnJoin(player);
+        player.discoverRecipe(oilFuelManager.getOilRecipeKey());
+        // Reveal Bedrock 3D Boeing 787 mirrors immediately and 1s later (after Floodgate/Geyser session settles)
+        aircraftManager.syncBedrockVisibilityFor(player);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> aircraftManager.syncBedrockVisibilityFor(player), 20L);
     }
 
     @EventHandler
