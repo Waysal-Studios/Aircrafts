@@ -50,6 +50,25 @@ public final class Boeing787Aircraft {
     public static final String ROLE_COCKPIT = "cockpit";
     public static final String ROLE_CABIN = "cabin";
 
+    /** Hydraulic landing gear transit duration (50 ticks = 2.5 seconds). */
+    public static final long GEAR_TRANSIT_TICKS = 50L;
+    /** GEnx turbofan engine spool-up duration (60 ticks = 3.0 seconds). */
+    public static final long ENGINE_START_TICKS = 60L;
+
+    public enum LandingGearState {
+        DOWN,
+        RETRACTING,
+        UP,
+        DEPLOYING
+    }
+
+    public enum EngineState {
+        OFF,
+        STARTING,
+        RUNNING,
+        FAILED
+    }
+
     private final UUID aircraftId;
     private final String callsign;
     private final UUID ownerId;
@@ -72,6 +91,26 @@ public final class Boeing787Aircraft {
     private boolean airbrakeActive = false;
     private boolean approachMode = false;
     private boolean landingGearDeployed = true;
+    private LandingGearState gearState = LandingGearState.DOWN;
+    private long gearTransitEndTick = 0L;
+    private long lastGearWarnTick = -1000L;
+
+    // Dual GEnx Turbofan Engines (ENG 1 = Left / Port, ENG 2 = Right / Starboard)
+    private EngineState leftEngineState = EngineState.OFF;
+    private EngineState rightEngineState = EngineState.OFF;
+    private long leftEngineStartEndTick = 0L;
+    private long rightEngineStartEndTick = 0L;
+    private double leftEngineN1 = 0.0;
+    private double rightEngineN1 = 0.0;
+
+    // Aircraft System Errors / Emergency Failure Simulation
+    private boolean leftEngineOnFire = false;
+    private boolean rightEngineOnFire = false;
+    private boolean landingGearBroken = false;
+    private boolean fuelLeakActive = false;
+    private boolean autopilotBroken = false;
+    private long lastErrorAlarmTick = -1000L;
+
     private boolean stallWarning = false;
     private boolean overspeedWarning = false;
     private long phaseStartTick = 0L;
@@ -515,19 +554,272 @@ public final class Boeing787Aircraft {
     }
 
     public void setLandingGearDeployed(boolean deployed) {
+        this.gearState = deployed ? LandingGearState.DOWN : LandingGearState.UP;
+        this.gearTransitEndTick = 0L;
         if (this.landingGearDeployed == deployed) return;
         this.landingGearDeployed = deployed;
-        ItemStack modelItem = createModelItemStack(deployed);
-        if (bodyDisplay != null && bodyDisplay.isValid()) {
-            bodyDisplay.setItemStack(modelItem);
-        }
-        if (bedrockBodyStand != null && bedrockBodyStand.isValid()) {
-            bedrockBodyStand.getEquipment().setHelmet(modelItem.clone());
+        boolean hasJavaBody = bodyDisplay != null && bodyDisplay.isValid();
+        boolean hasBedrockBody = bedrockBodyStand != null && bedrockBodyStand.isValid();
+        if (hasJavaBody || hasBedrockBody) {
+            ItemStack modelItem = createModelItemStack(deployed);
+            if (hasJavaBody) {
+                bodyDisplay.setItemStack(modelItem);
+            }
+            if (hasBedrockBody) {
+                bedrockBodyStand.getEquipment().setHelmet(modelItem.clone());
+            }
         }
     }
 
     public boolean isLandingGearDeployed() {
-        return landingGearDeployed;
+        return landingGearDeployed && gearState == LandingGearState.DOWN;
+    }
+
+    public LandingGearState getGearState() {
+        return gearState;
+    }
+
+    public boolean isLandingGearMoving() {
+        return gearState == LandingGearState.DEPLOYING || gearState == LandingGearState.RETRACTING;
+    }
+
+    public boolean isLandingGearLockedUp() {
+        return gearState == LandingGearState.UP;
+    }
+
+    /**
+     * Initiates realistic hydraulic landing gear deployment or retraction (takes 2.5 seconds).
+     * Returns true if a new transit started, false if already in that state or moving toward it.
+     */
+    public boolean startGearTransit(boolean deploy, long currentTick) {
+        if (deploy) {
+            if (gearState == LandingGearState.DOWN || gearState == LandingGearState.DEPLOYING) return false;
+            gearState = LandingGearState.DEPLOYING;
+            gearTransitEndTick = currentTick + GEAR_TRANSIT_TICKS;
+            return true;
+        } else {
+            if (gearState == LandingGearState.UP || gearState == LandingGearState.RETRACTING) return false;
+            gearState = LandingGearState.RETRACTING;
+            gearTransitEndTick = currentTick + GEAR_TRANSIT_TICKS;
+            return true;
+        }
+    }
+
+    /**
+     * Advances hydraulic landing gear transit; returns true on the tick when the gear finishes locking.
+     */
+    public boolean tickLandingGear(long currentTick) {
+        if (!isLandingGearMoving()) return false;
+        if (currentTick < gearTransitEndTick) return false;
+        boolean nowDown = (gearState == LandingGearState.DEPLOYING);
+        setLandingGearDeployed(nowDown);
+        return true;
+    }
+
+    public long getLastGearWarnTick() { return lastGearWarnTick; }
+    public void setLastGearWarnTick(long tick) { this.lastGearWarnTick = tick; }
+
+    // -------------------------------------------------------------------------
+    // Dual GEnx Turbofan Engines (ENG 1 Left / ENG 2 Right)
+    // -------------------------------------------------------------------------
+
+    public EngineState getLeftEngineState() { return leftEngineState; }
+    public EngineState getRightEngineState() { return rightEngineState; }
+    public double getLeftEngineN1() { return leftEngineN1; }
+    public double getRightEngineN1() { return rightEngineN1; }
+
+    public boolean isLeftEngineRunning() { return leftEngineState == EngineState.RUNNING; }
+    public boolean isRightEngineRunning() { return rightEngineState == EngineState.RUNNING; }
+    public boolean isAnyEngineRunning() { return isLeftEngineRunning() || isRightEngineRunning(); }
+    public boolean areBothEnginesRunning() { return isLeftEngineRunning() && isRightEngineRunning(); }
+    public boolean hasEngineFailure() { return leftEngineState == EngineState.FAILED || rightEngineState == EngineState.FAILED; }
+
+    public int getRunningEngineCount() {
+        return (isLeftEngineRunning() ? 1 : 0) + (isRightEngineRunning() ? 1 : 0);
+    }
+
+    /**
+     * Total thrust multiplier based on active GEnx engines (2 running = 1.0, 1 running = 0.55, 0 = 0.0).
+     */
+    public double getEngineThrustMultiplier() {
+        int running = getRunningEngineCount();
+        if (running >= 2) return 1.0;
+        if (running == 1) return 0.55;
+        return 0.0;
+    }
+
+    /**
+     * Asymmetric yaw pull direction when operating on a single engine:
+     * +1.0 pulls nose RIGHT (Left engine pushing, Right engine out),
+     * -1.0 pulls nose LEFT (Right engine pushing, Left engine out),
+     *  0.0 symmetric (both running or both off).
+     */
+    public double getAsymmetricYawDirection() {
+        boolean l = isLeftEngineRunning();
+        boolean r = isRightEngineRunning();
+        if (l && !r) return 1.0;
+        if (r && !l) return -1.0;
+        return 0.0;
+    }
+
+    public boolean startLeftEngine(long currentTick) {
+        if (leftEngineState == EngineState.RUNNING || leftEngineState == EngineState.STARTING) return false;
+        leftEngineState = EngineState.STARTING;
+        leftEngineStartEndTick = currentTick + ENGINE_START_TICKS;
+        return true;
+    }
+
+    public boolean startRightEngine(long currentTick) {
+        if (rightEngineState == EngineState.RUNNING || rightEngineState == EngineState.STARTING) return false;
+        rightEngineState = EngineState.STARTING;
+        rightEngineStartEndTick = currentTick + ENGINE_START_TICKS;
+        return true;
+    }
+
+    public boolean shutdownLeftEngine() {
+        if (leftEngineState == EngineState.OFF) return false;
+        leftEngineState = EngineState.OFF;
+        leftEngineStartEndTick = 0L;
+        return true;
+    }
+
+    public boolean shutdownRightEngine() {
+        if (rightEngineState == EngineState.OFF) return false;
+        rightEngineState = EngineState.OFF;
+        rightEngineStartEndTick = 0L;
+        return true;
+    }
+
+    public void failLeftEngine() {
+        leftEngineState = EngineState.FAILED;
+        leftEngineStartEndTick = 0L;
+    }
+
+    public void failRightEngine() {
+        rightEngineState = EngineState.FAILED;
+        rightEngineStartEndTick = 0L;
+    }
+
+    public boolean isLeftEngineOnFire() { return leftEngineOnFire; }
+    public boolean isRightEngineOnFire() { return rightEngineOnFire; }
+    public boolean isLandingGearBroken() { return landingGearBroken; }
+    public boolean isFuelLeakActive() { return fuelLeakActive; }
+    public boolean isAutopilotBroken() { return autopilotBroken; }
+    public long getLastErrorAlarmTick() { return lastErrorAlarmTick; }
+    public void setLastErrorAlarmTick(long tick) { this.lastErrorAlarmTick = tick; }
+
+    public void setLeftEngineOnFire(boolean onFire) {
+        this.leftEngineOnFire = onFire;
+        if (onFire) {
+            failLeftEngine();
+        }
+    }
+
+    public void setRightEngineOnFire(boolean onFire) {
+        this.rightEngineOnFire = onFire;
+        if (onFire) {
+            failRightEngine();
+        }
+    }
+
+    public void setLandingGearBroken(boolean broken) {
+        this.landingGearBroken = broken;
+        if (broken && isLandingGearMoving()) {
+            // Jam gear in its current visual state!
+            this.gearState = landingGearDeployed ? LandingGearState.DOWN : LandingGearState.UP;
+            this.gearTransitEndTick = 0L;
+        }
+    }
+
+    public void setFuelLeakActive(boolean leak) {
+        this.fuelLeakActive = leak;
+    }
+
+    public void setAutopilotBroken(boolean broken) {
+        this.autopilotBroken = broken;
+        if (broken) {
+            this.autopilotEnabled = false;
+            this.autolandFinalActive = false;
+            this.autoTakeoffActive = false;
+        }
+    }
+
+    public boolean hasAnySystemError() {
+        return leftEngineOnFire || rightEngineOnFire || hasEngineFailure()
+                || landingGearBroken || fuelLeakActive || autopilotBroken;
+    }
+
+    public int countActiveSystemErrors() {
+        int c = 0;
+        if (leftEngineOnFire) c++;
+        else if (leftEngineState == EngineState.FAILED) c++;
+        if (rightEngineOnFire) c++;
+        else if (rightEngineState == EngineState.FAILED) c++;
+        if (landingGearBroken) c++;
+        if (fuelLeakActive) c++;
+        if (autopilotBroken) c++;
+        return c;
+    }
+
+    public void clearAllSystemErrors() {
+        this.leftEngineOnFire = false;
+        this.rightEngineOnFire = false;
+        if (this.leftEngineState == EngineState.FAILED) this.leftEngineState = EngineState.OFF;
+        if (this.rightEngineState == EngineState.FAILED) this.rightEngineState = EngineState.OFF;
+        this.landingGearBroken = false;
+        this.fuelLeakActive = false;
+        this.autopilotBroken = false;
+    }
+
+    public void flameoutBothEngines() {
+        leftEngineState = EngineState.OFF;
+        rightEngineState = EngineState.OFF;
+        leftEngineStartEndTick = 0L;
+        rightEngineStartEndTick = 0L;
+    }
+
+    /**
+     * Advances Left & Right GEnx engine start timers and smooth N1 RPM percentages.
+     * Returns bitmask: bit 0 (1) = Left engine finished starting, bit 1 (2) = Right engine finished starting.
+     */
+    public int tickEngines(long currentTick, boolean hasFuel) {
+        int startedMask = 0;
+        if (!hasFuel) {
+            if (leftEngineState == EngineState.RUNNING || leftEngineState == EngineState.STARTING) {
+                leftEngineState = EngineState.OFF;
+            }
+            if (rightEngineState == EngineState.RUNNING || rightEngineState == EngineState.STARTING) {
+                rightEngineState = EngineState.OFF;
+            }
+        }
+
+        if (leftEngineState == EngineState.STARTING && currentTick >= leftEngineStartEndTick) {
+            leftEngineState = EngineState.RUNNING;
+            startedMask |= 1;
+        }
+        if (rightEngineState == EngineState.STARTING && currentTick >= rightEngineStartEndTick) {
+            rightEngineState = EngineState.RUNNING;
+            startedMask |= 2;
+        }
+
+        double targetLeft = targetN1For(leftEngineState, leftEngineStartEndTick, currentTick);
+        double targetRight = targetN1For(rightEngineState, rightEngineStartEndTick, currentTick);
+        leftEngineN1 += (targetLeft - leftEngineN1) * 0.14;
+        rightEngineN1 += (targetRight - rightEngineN1) * 0.14;
+        if (leftEngineN1 < 0.3 && targetLeft == 0.0) leftEngineN1 = 0.0;
+        if (rightEngineN1 < 0.3 && targetRight == 0.0) rightEngineN1 = 0.0;
+        return startedMask;
+    }
+
+    private double targetN1For(EngineState state, long startEndTick, long currentTick) {
+        return switch (state) {
+            case OFF, FAILED -> 0.0;
+            case STARTING -> {
+                double progress = 1.0 - Math.max(0.0, (double) (startEndTick - currentTick) / ENGINE_START_TICKS);
+                yield 24.0 * Math.max(0.05, Math.min(1.0, progress));
+            }
+            case RUNNING -> 24.0 + 0.76 * throttlePercent;
+        };
     }
 
     public void despawnEntities() {

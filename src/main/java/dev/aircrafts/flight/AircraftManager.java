@@ -375,7 +375,11 @@ public final class AircraftManager {
 
         player.sendMessage(Component.text("[Cockpit] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                 .append(Component.text("Entered Boeing 787 " + ac.getCallsign() + " cockpit! ", NamedTextColor.GREEN))
-                .append(Component.text("W/S = Pitch Up/Down, A/D = Steer, Hotbar = Throttle Down / Up / Cockpit (Center) / Real Inventory (Chest) / Leave Cockpit.", NamedTextColor.YELLOW)));
+                .append(Component.text("W/S = Pitch Up/Down, A/D = Steer, Hotbar = Throttle / Gear Lever / Cockpit / Real Inventory / Leave.", NamedTextColor.YELLOW)));
+        if (!ac.isAnyEngineRunning()) {
+            player.sendMessage(Component.text("[Engines] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                    .append(Component.text("Both GEnx engines are OFF — open Cockpit -> Engines (or /aircraft engine start) to start Left & Right engines!", NamedTextColor.YELLOW)));
+        }
         if (plugin.getPluginConfig().isSoundsEnabled()) {
             player.playSound(player.getLocation(), Sound.BLOCK_IRON_DOOR_CLOSE, 0.8f, 1.2f);
         }
@@ -499,7 +503,20 @@ public final class AircraftManager {
         if (config.isFuelEnabled() && config.isFuelRequireForTakeoff() && ac.getFuelCount() <= 0) {
             pilot.sendMessage(Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
                     .append(Component.text("Fuel tank is EMPTY (0/" + config.getFuelMaxCapacity()
-                            + ")! Open the Cockpit Menu -> Fuel Tank to load Firework Rockets.", NamedTextColor.RED)));
+                            + ")! Open the Cockpit Menu -> Fuel Tank to load Aviation Oil Fuel.", NamedTextColor.RED)));
+            return;
+        }
+        if (!ac.isAnyEngineRunning()) {
+            pilot.sendMessage(Component.text("[Engines] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Cannot start takeoff — both engines are OFF! Open Cockpit -> Engines or run /aircraft engine start.", NamedTextColor.YELLOW)));
+            if (config.isSoundsEnabled()) {
+                pilot.playSound(pilot.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 0.6f);
+            }
+            return;
+        }
+        if (!ac.isLandingGearDeployed()) {
+            pilot.sendMessage(Component.text("[Gear] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Landing gear must be locked DOWN before takeoff!", NamedTextColor.YELLOW)));
             return;
         }
 
@@ -576,16 +593,287 @@ public final class AircraftManager {
             return;
         }
         ac.setApproachMode(true);
-        ac.setLandingGearDeployed(true);
+        if (!ac.isLandingGearDeployed()) {
+            if (ac.isLandingGearBroken()) {
+                broadcastOccupants(ac, Component.text("[GEAR FAULT] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text("Landing gear hydraulic system is BROKEN — gear jammed UP! Fix in Cockpit -> Errors!", NamedTextColor.YELLOW)));
+            } else {
+                ac.startGearTransit(true, currentTick);
+            }
+        }
         ac.setThrottlePercent(Math.min(ac.getThrottlePercent(), 35.0));
         if (!ac.isAutopilotEnabled()) {
             ac.setAirbrakeActive(true);
         }
         broadcastOccupants(ac, Component.text("[Approach] ", NamedTextColor.GOLD, TextDecoration.BOLD)
-                .append(Component.text("Landing gear DOWN & approach flaps deployed! Line up with a ~"
+                .append(Component.text((ac.isLandingGearBroken() && !ac.isLandingGearDeployed()
+                        ? "Approach flaps deployed (WARNING: Landing Gear JAMMED UP!). "
+                        : "Deploying landing gear & approach flaps! ")
+                        + "Line up with a ~"
                         + (int) plugin.getPluginConfig().getLandingTargetRolloutDistance() + "m flat runway.", NamedTextColor.YELLOW)));
         if (plugin.getPluginConfig().isSoundsEnabled()) {
             playOccupantsSound(ac, Sound.BLOCK_PISTON_EXTEND, 0.8f, 0.8f);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Landing Gear Controls, Dual Left/Right Engine Controls & System Errors
+    // -------------------------------------------------------------------------
+
+    public boolean setLandingGear(Player pilot, Boolean targetDeploy) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Gear] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("You must be seated in the Boeing 787 cockpit!", NamedTextColor.RED)));
+            return false;
+        }
+        boolean wantDeploy = (targetDeploy != null)
+                ? targetDeploy
+                : (ac.getGearState() == Boeing787Aircraft.LandingGearState.UP
+                || ac.getGearState() == Boeing787Aircraft.LandingGearState.RETRACTING);
+
+        if (ac.isLandingGearBroken()) {
+            broadcastOccupants(ac, Component.text("[GEAR FAULT] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("Landing gear hydraulics BROKEN — jammed "
+                            + (ac.isLandingGearDeployed() ? "DOWN" : "UP") + "! Repair in Cockpit -> Errors.", NamedTextColor.YELLOW)));
+            if (plugin.getPluginConfig().isSoundsEnabled()) {
+                playOccupantsSound(ac, Sound.BLOCK_ANVIL_LAND, 0.6f, 0.5f);
+            }
+            return false;
+        }
+
+        // Weight-on-wheels interlock: cannot retract gear while on ground!
+        if (!wantDeploy && ac.getPhase() != FlightPhase.AIRBORNE && ac.getPhase() != FlightPhase.ROTATING) {
+            pilot.sendMessage(Component.text("[Gear] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
+                    .append(Component.text("Weight-on-wheels lock — cannot retract landing gear while on the ground!", NamedTextColor.YELLOW)));
+            if (plugin.getPluginConfig().isSoundsEnabled()) {
+                pilot.playSound(pilot.getLocation(), Sound.BLOCK_LEVER_CLICK, 0.7f, 0.6f);
+            }
+            return false;
+        }
+
+        if (!ac.startGearTransit(wantDeploy, currentTick)) {
+            pilot.sendMessage(Component.text("[Gear] ", NamedTextColor.GRAY)
+                    .append(Component.text("Landing gear is already " + (wantDeploy ? "DOWN / deploying." : "UP / retracting."), NamedTextColor.GRAY)));
+            return false;
+        }
+
+        broadcastOccupants(ac, Component.text("[Gear] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                .append(Component.text(wantDeploy
+                        ? "Lowering landing gear (2.5s hydraulic transit)..."
+                        : "Retracting landing gear (2.5s hydraulic transit)...", NamedTextColor.YELLOW)));
+        if (plugin.getPluginConfig().isSoundsEnabled()) {
+            playOccupantsSound(ac, wantDeploy ? Sound.BLOCK_PISTON_EXTEND : Sound.BLOCK_PISTON_CONTRACT, 0.85f, wantDeploy ? 0.75f : 1.05f);
+        }
+        return true;
+    }
+
+    public boolean toggleLandingGear(Player pilot) {
+        return setLandingGear(pilot, null);
+    }
+
+    public boolean controlEngine(Player pilot, String side, String action) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Engines] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("You must be seated in the Boeing 787 cockpit!", NamedTextColor.RED)));
+            return false;
+        }
+        boolean doLeft = side.equalsIgnoreCase("left") || side.equalsIgnoreCase("1") || side.equalsIgnoreCase("all") || side.equalsIgnoreCase("both");
+        boolean doRight = side.equalsIgnoreCase("right") || side.equalsIgnoreCase("2") || side.equalsIgnoreCase("all") || side.equalsIgnoreCase("both");
+        if (!doLeft && !doRight) {
+            pilot.sendMessage(Component.text("[Engines] Usage: /aircraft engine <start|stop|toggle|fail> [left|right|all]", NamedTextColor.YELLOW));
+            return false;
+        }
+
+        AircraftsConfig config = plugin.getPluginConfig();
+        boolean changed = false;
+        String act = action.toLowerCase();
+
+        if (doLeft) {
+            changed |= applySingleEngineAction(ac, true, act, config);
+        }
+        if (doRight) {
+            changed |= applySingleEngineAction(ac, false, act, config);
+        }
+        return changed;
+    }
+
+    private boolean applySingleEngineAction(Boeing787Aircraft ac, boolean isLeft, String act, AircraftsConfig config) {
+        String label = isLeft ? "Left Engine (ENG 1)" : "Right Engine (ENG 2)";
+        Boeing787Aircraft.EngineState state = isLeft ? ac.getLeftEngineState() : ac.getRightEngineState();
+        boolean onFire = isLeft ? ac.isLeftEngineOnFire() : ac.isRightEngineOnFire();
+
+        boolean wantStart = act.equals("start") || act.equals("on")
+                || (act.equals("toggle") && (state == Boeing787Aircraft.EngineState.OFF || state == Boeing787Aircraft.EngineState.FAILED));
+        boolean wantStop = act.equals("stop") || act.equals("off") || act.equals("shutdown")
+                || (act.equals("toggle") && (state == Boeing787Aircraft.EngineState.RUNNING || state == Boeing787Aircraft.EngineState.STARTING));
+        boolean wantFail = act.equals("fail") || act.equals("break");
+
+        if (wantFail) {
+            if (isLeft) ac.failLeftEngine();
+            else ac.failRightEngine();
+            broadcastOccupants(ac, Component.text("[ENGINE FAILURE] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text(label + " FAILED! Thrust reduced — use A/D rudder trim or repair in Cockpit -> Errors.", NamedTextColor.YELLOW)));
+            if (config.isSoundsEnabled()) {
+                playOccupantsSound(ac, Sound.ENTITY_GENERIC_EXPLODE, 0.55f, 0.7f);
+            }
+            return true;
+        }
+
+        if (wantStart) {
+            if (onFire) {
+                broadcastOccupants(ac, Component.text("[ENGINE FIRE] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text(label + " is ON FIRE! Extinguish fire in Cockpit -> Errors before restarting.", NamedTextColor.YELLOW)));
+                return false;
+            }
+            if (state == Boeing787Aircraft.EngineState.FAILED) {
+                broadcastOccupants(ac, Component.text("[ENGINE FAULT] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text(label + " is DAMAGED/FAILED! Repair in Cockpit -> Errors first.", NamedTextColor.YELLOW)));
+                return false;
+            }
+            if (config.isFuelEnabled() && ac.getFuelCount() <= 0) {
+                broadcastOccupants(ac, Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text("Cannot start " + label + " — fuel tank is EMPTY!", NamedTextColor.RED)));
+                return false;
+            }
+            boolean ok = isLeft ? ac.startLeftEngine(currentTick) : ac.startRightEngine(currentTick);
+            if (ok) {
+                broadcastOccupants(ac, Component.text("[Engines] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Starting " + label + " (3s GEnx spool-up)...", NamedTextColor.AQUA)));
+                if (config.isSoundsEnabled()) {
+                    playOccupantsSound(ac, Sound.BLOCK_BEACON_ACTIVATE, 0.75f, 1.35f);
+                }
+            }
+            return ok;
+        }
+
+        if (wantStop) {
+            boolean ok = isLeft ? ac.shutdownLeftEngine() : ac.shutdownRightEngine();
+            if (ok) {
+                broadcastOccupants(ac, Component.text("[Engines] ", NamedTextColor.GOLD, TextDecoration.BOLD)
+                        .append(Component.text("Shut down " + label + ".", NamedTextColor.YELLOW)));
+                if (config.isSoundsEnabled()) {
+                    playOccupantsSound(ac, Sound.BLOCK_BEACON_DEACTIVATE, 0.7f, 0.8f);
+                }
+            }
+            return ok;
+        }
+        return false;
+    }
+
+    public boolean triggerSystemError(Player pilot, String errorType) {
+        Boeing787Aircraft ac = getPilotedAircraft(pilot);
+        if (ac == null) {
+            pilot.sendMessage(Component.text("[Errors] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text("You must be seated in the Boeing 787 cockpit!", NamedTextColor.RED)));
+            return false;
+        }
+        AircraftsConfig config = plugin.getPluginConfig();
+        switch (errorType.toLowerCase()) {
+            case "leftfire", "eng1fire", "left_fire" -> {
+                boolean next = !ac.isLeftEngineOnFire();
+                ac.setLeftEngineOnFire(next);
+                if (next) {
+                    broadcastOccupants(ac, Component.text("[MASTER WARNING — FIRE] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("LEFT ENGINE (ENG 1) FIRE! Engine lost, flames & heavy smoke trailing!", NamedTextColor.YELLOW)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.ENTITY_BLAZE_SHOOT, 1.0f, 0.6f);
+                } else {
+                    broadcastOccupants(ac, Component.text("[Fire Bottle] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Left Engine (ENG 1) fire extinguished!", NamedTextColor.GREEN)));
+                }
+                return true;
+            }
+            case "rightfire", "eng2fire", "right_fire" -> {
+                boolean next = !ac.isRightEngineOnFire();
+                ac.setRightEngineOnFire(next);
+                if (next) {
+                    broadcastOccupants(ac, Component.text("[MASTER WARNING — FIRE] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("RIGHT ENGINE (ENG 2) FIRE! Engine lost, flames & heavy smoke trailing!", NamedTextColor.YELLOW)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.ENTITY_BLAZE_SHOOT, 1.0f, 0.6f);
+                } else {
+                    broadcastOccupants(ac, Component.text("[Fire Bottle] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Right Engine (ENG 2) fire extinguished!", NamedTextColor.GREEN)));
+                }
+                return true;
+            }
+            case "leftfail", "eng1fail", "left_fail" -> {
+                if (ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED) {
+                    ac.setLeftEngineOnFire(false);
+                    ac.shutdownLeftEngine();
+                    broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Left Engine (ENG 1) repaired (ready to restart).", NamedTextColor.GREEN)));
+                } else {
+                    applySingleEngineAction(ac, true, "fail", config);
+                }
+                return true;
+            }
+            case "rightfail", "eng2fail", "right_fail" -> {
+                if (ac.getRightEngineState() == Boeing787Aircraft.EngineState.FAILED) {
+                    ac.setRightEngineOnFire(false);
+                    ac.shutdownRightEngine();
+                    broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Right Engine (ENG 2) repaired (ready to restart).", NamedTextColor.GREEN)));
+                } else {
+                    applySingleEngineAction(ac, false, "fail", config);
+                }
+                return true;
+            }
+            case "gear", "gearbroken", "gear_broken" -> {
+                boolean next = !ac.isLandingGearBroken();
+                ac.setLandingGearBroken(next);
+                if (next) {
+                    broadcastOccupants(ac, Component.text("[MASTER CAUTION — GEAR] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("LANDING GEAR HYDRAULICS BROKEN! Gear is jammed "
+                                    + (ac.isLandingGearDeployed() ? "DOWN" : "UP") + "!", NamedTextColor.YELLOW)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_ANVIL_LAND, 0.8f, 0.55f);
+                } else {
+                    broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Landing gear hydraulic system repaired!", NamedTextColor.GREEN)));
+                }
+                return true;
+            }
+            case "fuelleak", "fuel", "leak", "fuel_leak" -> {
+                boolean next = !ac.isFuelLeakActive();
+                ac.setFuelLeakActive(next);
+                if (next) {
+                    broadcastOccupants(ac, Component.text("[MASTER CAUTION — FUEL] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("FUEL TANK LEAK DETECTED! Fuel draining rapidly (6x burn rate)!", NamedTextColor.YELLOW)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_LAVA_EXTINGUISH, 0.9f, 0.8f);
+                } else {
+                    broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Fuel tank leak sealed!", NamedTextColor.GREEN)));
+                }
+                return true;
+            }
+            case "ap", "autopilot", "ap_fault" -> {
+                boolean next = !ac.isAutopilotBroken();
+                ac.setAutopilotBroken(next);
+                if (next) {
+                    broadcastOccupants(ac, Component.text("[MASTER CAUTION — AP] ", NamedTextColor.RED, TextDecoration.BOLD)
+                            .append(Component.text("AUTOPILOT COMPUTER FAILED! Hand-fly the Boeing 787 manually!", NamedTextColor.YELLOW)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 0.5f);
+                } else {
+                    broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                            .append(Component.text("Autopilot flight computer restored online!", NamedTextColor.GREEN)));
+                }
+                return true;
+            }
+            case "fix", "reset", "clear", "repair" -> {
+                ac.clearAllSystemErrors();
+                if (ac.getPhase() == FlightPhase.AIRBORNE || ac.getPhase() == FlightPhase.ROTATING) {
+                    ac.startLeftEngine(currentTick);
+                    ac.startRightEngine(currentTick);
+                }
+                broadcastOccupants(ac, Component.text("[Maintenance] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("All aircraft errors repaired, fires extinguished, and systems restored!", NamedTextColor.GREEN)));
+                if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.3f);
+                return true;
+            }
+            default -> {
+                pilot.sendMessage(Component.text("[Errors] Options: leftfire, rightfire, leftfail, rightfail, gear, fuelleak, ap, fix", NamedTextColor.YELLOW));
+                return false;
+            }
         }
     }
 
@@ -826,6 +1114,11 @@ public final class AircraftManager {
         Boeing787Aircraft ac = getPilotedAircraft(pilot);
         if (ac == null) return;
         if (!ac.isAutopilotEnabled()) {
+            if (ac.isAutopilotBroken()) {
+                pilot.sendMessage(Component.text("[AP FAULT] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text("Autopilot computer is FAILED! Repair it in Cockpit -> Errors first.", NamedTextColor.YELLOW)));
+                return;
+            }
             if (!ac.isAutopilotTargetSet()) {
                 pilot.sendMessage(Component.text("[Autopilot] ", NamedTextColor.RED, TextDecoration.BOLD)
                         .append(Component.text("Set a destination XYZ or Landing Runway first!", NamedTextColor.RED)));
@@ -887,6 +1180,42 @@ public final class AircraftManager {
             String runwayWarning = null;
             RunwayAnalyzer.GpwsThreat gpwsThreat = RunwayAnalyzer.GpwsThreat.CLEAR;
 
+            // Tick hydraulic landing gear transit & dual Left/Right GEnx engines
+            if (ac.tickLandingGear(currentTick)) {
+                boolean nowDown = ac.isLandingGearDeployed();
+                broadcastOccupants(ac, Component.text("[Gear] ", nowDown ? NamedTextColor.GREEN : NamedTextColor.AQUA, TextDecoration.BOLD)
+                        .append(Component.text(nowDown ? "Landing gear DOWN & LOCKED (3 Green)!" : "Landing gear UP & LOCKED!", NamedTextColor.WHITE)));
+                if (config.isSoundsEnabled()) {
+                    playOccupantsSound(ac, Sound.BLOCK_IRON_TRAPDOOR_CLOSE, 0.75f, nowDown ? 0.9f : 1.25f);
+                }
+            }
+            boolean hasFuelNow = !config.isFuelEnabled() || ac.getFuelCount() > 0;
+            int engineStartedMask = ac.tickEngines(currentTick, hasFuelNow);
+            if ((engineStartedMask & 1) != 0) {
+                broadcastOccupants(ac, Component.text("[ENG 1] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Left GEnx engine STABILIZED at IDLE!", NamedTextColor.WHITE)));
+                if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.3f);
+            }
+            if ((engineStartedMask & 2) != 0) {
+                broadcastOccupants(ac, Component.text("[ENG 2] ", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .append(Component.text("Right GEnx engine STABILIZED at IDLE!", NamedTextColor.WHITE)));
+                if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.45f);
+            }
+
+            // Fuel leak drains onboard fuel even when parked or coasting!
+            if (ac.isFuelLeakActive() && ac.getFuelCount() > 0) {
+                burnFuelTick(ac, config, 5.0);
+            }
+
+            // Periodic master warning fire bell while an engine is on fire
+            if ((ac.isLeftEngineOnFire() || ac.isRightEngineOnFire()) && ac.isOccupied()
+                    && (currentTick - ac.getLastErrorAlarmTick() >= 45L)) {
+                ac.setLastErrorAlarmTick(currentTick);
+                if (config.isSoundsEnabled()) {
+                    playOccupantsSound(ac, Sound.BLOCK_BELL_USE, 0.9f, 1.5f);
+                }
+            }
+
             switch (ac.getPhase()) {
                 case PARKED -> tickParked(ac, config);
                 case TAKEOFF_ROLL -> runwayWarning = tickTakeoffRoll(ac, config);
@@ -899,8 +1228,9 @@ public final class AircraftManager {
             // Always sync the 3D Boeing 787 body, pilot seat, 10 passenger seats & hitboxes
             ac.syncEntities(config);
 
-            // Jet engine contrails & thrust particles
-            if (config.isParticlesEnabled() && ac.getPhase() != FlightPhase.PARKED) {
+            // Jet engine contrails, thrust flames, engine fire flames/smoke & fuel leak trail
+            if (config.isParticlesEnabled() && (ac.getPhase() != FlightPhase.PARKED || ac.isAnyEngineRunning()
+                    || ac.hasEngineFailure() || ac.isLeftEngineOnFire() || ac.isRightEngineOnFire() || ac.isFuelLeakActive())) {
                 spawnEngineEffects(ac, config);
             }
 
@@ -995,15 +1325,17 @@ public final class AircraftManager {
             if (in.isRight()) ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + 1.6f));
         }
 
+        double engineMult = ac.getEngineThrustMultiplier();
         boolean braking = ac.isAirbrakeActive() || ac.getThrottlePercent() <= 10.0;
-        boolean accelerating = !braking && (ac.isAutoTakeoffActive() || ac.getThrottlePercent() >= 50.0);
+        boolean accelerating = !braking && engineMult > 0.0 && (ac.isAutoTakeoffActive() || ac.getThrottlePercent() >= 50.0);
 
-        double effectiveTakeoffAccel = config.isTakeoffAutoScaleAccel()
+        double baseTakeoffAccel = config.isTakeoffAutoScaleAccel()
                 ? FlightMath.computeTakeoffAccelerationForDistance(
                         config.getTakeoffInitialSpeedBps(),
                         config.getTakeoffLiftoffSpeedBps(),
                         config.getTakeoffMinRunwayDistance())
                 : config.getTakeoffAccelBps2();
+        double effectiveTakeoffAccel = baseTakeoffAccel * Math.max(0.1, engineMult);
 
         double nextSpeed = FlightMath.updateTakeoffSpeed(
                 ac.getCurrentSpeedBps(), accelerating, braking,
@@ -1103,8 +1435,11 @@ public final class AircraftManager {
 
         if (currentTick - ac.getPhaseStartTick() >= 30L) {
             ac.setPhase(FlightPhase.AIRBORNE, currentTick);
-            ac.setLandingGearDeployed(false); // Retract landing gear on positive climb!
             ac.setAutoTakeoffActive(false);
+            // Autopilot automatically retracts gear on positive climb (manual pilots use Gear Lever / Cockpit!)
+            if (ac.isAutopilotEnabled() && !ac.isLandingGearBroken()) {
+                ac.startGearTransit(false, currentTick);
+            }
             if (ac.isAutopilotTargetSet() && ac.isAutopilotEnabled()) {
                 broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                         .append(Component.text("Gear UP — climbing to cruise altitude Y"
@@ -1117,12 +1452,15 @@ public final class AircraftManager {
         Player pilot = ac.getPilot();
         Input in = pilot != null ? pilot.getCurrentInput() : null;
 
-        // Fuel consumption
-        boolean hasFuel = burnFuelTick(ac, config, ac.getThrottlePercent() > 80.0 ? config.getFuelBoostBurnMultiplier() : 1.0);
+        // Fuel consumption (scaled by running engines: 2 engines=1.0x, 1 engine=0.55x, 0 engines=0.0x)
+        double engineBurnFactor = ac.getEngineThrustMultiplier();
+        boolean hasFuel = engineBurnFactor <= 0.0
+                || burnFuelTick(ac, config, engineBurnFactor * (ac.getThrottlePercent() > 80.0 ? config.getFuelBoostBurnMultiplier() : 1.0));
         if (!hasFuel && ac.getThrottlePercent() > 0.0) {
             ac.setThrottlePercent(0.0);
+            ac.flameoutBothEngines();
             broadcastOccupants(ac, Component.text("[Fuel] ", NamedTextColor.RED, TextDecoration.BOLD)
-                    .append(Component.text("OUT OF FUEL! Engines flamed out — glide to a flat runway!", NamedTextColor.RED)));
+                    .append(Component.text("OUT OF FUEL! Both GEnx engines flamed out — glide to a flat runway!", NamedTextColor.RED)));
         }
 
         float prevYaw = ac.getYaw();
@@ -1167,6 +1505,12 @@ public final class AircraftManager {
             agl = RunwayAnalyzer.heightAboveGround(nextLoc, 4.0);
             if (ny <= surf.surfaceY() + 0.15 && agl <= 0.35) {
                 double descentBps = Math.max(0.0, -nextVel.getY() * FlightMath.TICKS_PER_SECOND);
+                // Belly landing crash if landing gear is NOT locked DOWN!
+                if (!ac.isLandingGearDeployed()) {
+                    triggerCrashExplosion(ac, config, "Belly Landing (Landing Gear UP!)",
+                            Math.max(ac.getCurrentSpeedBps(), 25.0));
+                    return RunwayAnalyzer.GpwsThreat.CLEAR;
+                }
                 // Check water / lava / hard crash vs safe runway touchdown
                 if (!surf.validRunwaySurface() || descentBps > config.getLandingMaxSafeDescentBps()) {
                     triggerCrashExplosion(ac, config,
@@ -1175,17 +1519,25 @@ public final class AircraftManager {
                     return RunwayAnalyzer.GpwsThreat.CLEAR;
                 }
 
-                // Safe runway touchdown -> enter ~1750m Landing Rollout!
+                // Safe runway touchdown -> enter Landing Rollout!
                 beginLandingRollout(ac, config, surf.surfaceY(), horizSpeedBps);
                 return RunwayAnalyzer.GpwsThreat.CLEAR;
             }
         }
 
-        // Deploy landing gear automatically when low & in approach
-        if (ac.isApproachMode() || ac.isAutolandFinalActive()) {
-            ac.setLandingGearDeployed(true);
-        } else if (agl > 25.0) {
-            ac.setLandingGearDeployed(false);
+        // Low-altitude "TOO LOW — GEAR!" caution alert when descending below 45m AGL with gear UP
+        if (!ac.isLandingGearDeployed() && nextVel.getY() < -0.04) {
+            double warnAgl = RunwayAnalyzer.heightAboveGround(nextLoc, 48.0);
+            if (warnAgl <= 45.0 && (currentTick - ac.getLastGearWarnTick() >= 50L)) {
+                ac.setLastGearWarnTick(currentTick);
+                if (config.isSoundsEnabled()) {
+                    playOccupantsSound(ac, Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 0.65f);
+                }
+                broadcastOccupants(ac, Component.text("[TOO LOW — GEAR!] ", NamedTextColor.RED, TextDecoration.BOLD)
+                        .append(Component.text(ac.isLandingGearBroken()
+                                ? "Landing gear JAMMED UP! Repair in Cockpit -> Errors before touching down!"
+                                : "Deploy landing gear (Hotbar Gear Lever / /aircraft gear down) before landing!", NamedTextColor.YELLOW)));
+            }
         }
 
         // Apply position update
@@ -1236,6 +1588,13 @@ public final class AircraftManager {
             ac.setAirbrakeActive(shiftAirbrake);
         }
 
+        // Asymmetric single-engine yaw pull when only Left or Right engine is running
+        double asymDir = ac.getAsymmetricYawDirection();
+        if (asymDir != 0.0 && hasFuel && ac.getThrottlePercent() > 15.0) {
+            double yawPullDeg = asymDir * (ac.getThrottlePercent() / 100.0) * 8.0 * FlightMath.TICK_DT;
+            ac.setYaw(FlightMath.wrapDegrees(ac.getYaw() + (float) yawPullDeg));
+        }
+
         // Gentle pitch self-stabilization when approach mode or level flight
         double yawRad = Math.toRadians(ac.getYaw());
         double pitchRad = Math.toRadians(ac.getPitch());
@@ -1246,17 +1605,23 @@ public final class AircraftManager {
         ).normalize();
 
         double curSpeedBps = Math.max(6.0, ac.getCurrentSpeedBps());
-        double throttleFrac = hasFuel ? (ac.getThrottlePercent() / 100.0) : 0.0;
+        double engineMult = ac.getEngineThrustMultiplier();
+        boolean enginesActive = hasFuel && engineMult > 0.0;
+        double throttleFrac = enginesActive ? (ac.getThrottlePercent() / 100.0) * engineMult : 0.0;
+        // Extended or transiting landing gear adds aerodynamic drag (~18% max speed reduction)
+        double gearSpeedFactor = ac.isLandingGearLockedUp() ? 1.0 : 0.82;
+        double effectiveMaxSpeed = config.getFlightMaxSpeedBps() * gearSpeedFactor;
         double targetSpeedBps = ac.isApproachMode()
                 ? config.getFlightApproachTargetSpeedBps()
                 : (config.getFlightStallSpeedBps() * 0.9
-                + (config.getFlightMaxSpeedBps() - config.getFlightStallSpeedBps() * 0.9) * throttleFrac);
+                + (effectiveMaxSpeed - config.getFlightStallSpeedBps() * 0.9) * throttleFrac);
 
-        // Gravity / climb energy exchange
+        // Gravity / climb energy exchange + gear aerodynamic drag
         double aviationPitchDeg = FlightMath.toAviationPitchDeg(ac.getPitch());
         double gravityAccelBps2 = -Math.sin(Math.toRadians(aviationPitchDeg)) * 6.5;
-        double engineAccelBps2 = (targetSpeedBps - curSpeedBps) * (hasFuel ? 0.55 : 0.15);
-        double brakeDecelBps2 = ac.isAirbrakeActive() ? config.getFlightAirbrakeDecelBps2() : 0.0;
+        double engineAccelBps2 = (targetSpeedBps - curSpeedBps) * (enginesActive ? (0.55 * engineMult) : 0.14);
+        double brakeDecelBps2 = (ac.isAirbrakeActive() ? config.getFlightAirbrakeDecelBps2() : 0.0)
+                + (ac.isLandingGearLockedUp() ? 0.0 : 1.4);
 
         double nextSpeedBps = curSpeedBps + (engineAccelBps2 + gravityAccelBps2 - brakeDecelBps2) * FlightMath.TICK_DT;
         nextSpeedBps = Math.max(4.0, Math.min(config.getFlightOverspeedBps() * 1.15, nextSpeedBps));
@@ -1276,6 +1641,40 @@ public final class AircraftManager {
     }
 
     private Vector stepAutopilotAirborne(Boeing787Aircraft ac, AircraftsConfig config) {
+        if (ac.isAutopilotBroken() || !ac.isAnyEngineRunning()) {
+            ac.setAutopilotEnabled(false);
+            ac.setAutolandFinalActive(false);
+            broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.RED, TextDecoration.BOLD)
+                    .append(Component.text(ac.isAutopilotBroken()
+                            ? "Autopilot computer failed — hand-fly manually!"
+                            : "Autopilot disengaged — no engines running!", NamedTextColor.YELLOW)));
+            return stepManualAirborne(ac, config, null, ac.getFuelCount() > 0);
+        }
+
+        // Autopilot automatic landing gear management (retract when flying high; deploy early when soon to land!)
+        if (!ac.isLandingGearBroken()) {
+            double distToTarget = Math.hypot(ac.getAutopilotTargetX() - ac.getX(), ac.getAutopilotTargetZ() - ac.getZ());
+            double agl = RunwayAnalyzer.heightAboveGround(ac.getLocation(), 120.0);
+            boolean soonLanding = ac.isAutolandFinalActive()
+                    || (ac.isAutopilotDescending() && (distToTarget <= 500.0 || agl <= 80.0));
+            if (soonLanding) {
+                if (ac.getGearState() == Boeing787Aircraft.LandingGearState.UP
+                        || ac.getGearState() == Boeing787Aircraft.LandingGearState.RETRACTING) {
+                    if (ac.startGearTransit(true, currentTick)) {
+                        broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                                .append(Component.text("Preparing to land — lowering landing gear (Gear DOWN)!", NamedTextColor.GREEN)));
+                        if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_PISTON_EXTEND, 0.85f, 0.75f);
+                    }
+                }
+            } else if (agl > 50.0 && ac.getGearState() == Boeing787Aircraft.LandingGearState.DOWN) {
+                if (ac.startGearTransit(false, currentTick)) {
+                    broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.AQUA, TextDecoration.BOLD)
+                            .append(Component.text("Airborne — retracting landing gear (Gear UP)!", NamedTextColor.WHITE)));
+                    if (config.isSoundsEnabled()) playOccupantsSound(ac, Sound.BLOCK_PISTON_CONTRACT, 0.85f, 1.05f);
+                }
+            }
+        }
+
         // Check if heading for a saved Landing Runway -> Straight-In Terrain-Checked ILS Autoland!
         SavedRunway destRwy = ac.getDestinationRunwayName() != null
                 ? runwayRegistry.getRunway(ac.getDestinationRunwayName()).orElse(null)
@@ -1308,10 +1707,14 @@ public final class AircraftManager {
                 if (step.arrived()) {
                     ac.setAutolandFinalActive(true);
                     ac.setApproachMode(true);
-                    ac.setLandingGearDeployed(true);
+                    if (!ac.isLandingGearBroken()) {
+                        ac.startGearTransit(true, currentTick);
+                    }
                     broadcastOccupants(ac, Component.text("[ILS Autoland] ", NamedTextColor.AQUA, TextDecoration.BOLD)
                             .append(Component.text("Established on 1400m straight-in final for Runway "
-                                    + destRwy.getName() + " (RWY " + destRwy.getDesignation(rev) + ") — Gear DOWN!", NamedTextColor.GREEN)));
+                                    + destRwy.getName() + " (RWY " + destRwy.getDesignation(rev) + ") — "
+                                    + (ac.isLandingGearBroken() ? "WARNING: Gear JAMMED!" : "Gear DOWN!"),
+                                    ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.GREEN)));
                 }
                 return step.velocity();
             }
@@ -1342,7 +1745,12 @@ public final class AircraftManager {
             }
 
             if (ils.readyForTouchdown()) {
-                beginLandingRollout(ac, config, entryY, config.getFlightApproachTargetSpeedBps());
+                if (!ac.isLandingGearDeployed()) {
+                    triggerCrashExplosion(ac, config, "Belly Landing (Landing Gear UP!)",
+                            config.getFlightApproachTargetSpeedBps());
+                } else {
+                    beginLandingRollout(ac, config, entryY, config.getFlightApproachTargetSpeedBps());
+                }
             }
             return ils.velocity();
         }
@@ -1366,10 +1774,12 @@ public final class AircraftManager {
             ac.setAutopilotEnabled(false);
             if (config.isAutopilotEngageApproachOnArrival()) {
                 ac.setApproachMode(true);
-                ac.setLandingGearDeployed(true);
+                if (!ac.isLandingGearBroken()) {
+                    ac.startGearTransit(true, currentTick);
+                }
             }
             broadcastOccupants(ac, Component.text("[Autopilot] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                    .append(Component.text("Arrived at destination! Landing gear DOWN — manual control active.", NamedTextColor.AQUA)));
+                    .append(Component.text("Arrived at destination! Landing gear deploying — manual control active.", NamedTextColor.AQUA)));
         }
         return step.velocity();
     }
@@ -1668,12 +2078,35 @@ public final class AircraftManager {
                 AircraftSeatLayout.RIGHT_ENGINE_EXHAUST_OFFSET.y,
                 AircraftSeatLayout.RIGHT_ENGINE_EXHAUST_OFFSET.z);
 
-        Particle p = (ac.getPhase() == FlightPhase.AIRBORNE && ac.getY() > 180)
+        Particle normalP = (ac.getPhase() == FlightPhase.AIRBORNE && ac.getY() > 180)
                 ? Particle.CLOUD
                 : (ac.getThrottlePercent() > 75.0 ? Particle.FLAME : Particle.SMOKE);
 
-        world.spawnParticle(p, ac.getX() + left.x, pivotY + left.y, ac.getZ() + left.z, 1, 0.08, 0.08, 0.08, 0.01);
-        world.spawnParticle(p, ac.getX() + right.x, pivotY + right.y, ac.getZ() + right.z, 1, 0.08, 0.08, 0.08, 0.01);
+        spawnSingleEngineParticles(world, ac.getX() + left.x, pivotY + left.y, ac.getZ() + left.z,
+                ac.getLeftEngineState(), ac.isLeftEngineOnFire(), normalP);
+        spawnSingleEngineParticles(world, ac.getX() + right.x, pivotY + right.y, ac.getZ() + right.z,
+                ac.getRightEngineState(), ac.isRightEngineOnFire(), normalP);
+
+        if (ac.isFuelLeakActive() && ac.getFuelCount() > 0) {
+            world.spawnParticle(Particle.FALLING_WATER, ac.getX(), pivotY - 1.4, ac.getZ(), 4, 0.35, 0.15, 0.35, 0.02);
+            world.spawnParticle(Particle.CLOUD, ac.getX(), pivotY - 1.5, ac.getZ(), 1, 0.15, 0.1, 0.15, 0.01);
+        }
+    }
+
+    private static void spawnSingleEngineParticles(World world, double px, double py, double pz,
+                                                   Boeing787Aircraft.EngineState state, boolean onFire,
+                                                   Particle normalParticle) {
+        if (onFire) {
+            world.spawnParticle(Particle.FLAME, px, py, pz, 5, 0.35, 0.35, 0.35, 0.04);
+            world.spawnParticle(Particle.LARGE_SMOKE, px, py, pz, 4, 0.4, 0.4, 0.4, 0.03);
+            world.spawnParticle(Particle.LAVA, px, py, pz, 1, 0.25, 0.25, 0.25, 0.02);
+        } else if (state == Boeing787Aircraft.EngineState.FAILED) {
+            world.spawnParticle(Particle.LARGE_SMOKE, px, py, pz, 2, 0.25, 0.25, 0.25, 0.02);
+        } else if (state == Boeing787Aircraft.EngineState.STARTING) {
+            world.spawnParticle(Particle.SMOKE, px, py, pz, 2, 0.15, 0.15, 0.15, 0.01);
+        } else if (state == Boeing787Aircraft.EngineState.RUNNING) {
+            world.spawnParticle(normalParticle, px, py, pz, 1, 0.08, 0.08, 0.08, 0.01);
+        }
     }
 
     private static Vector directionFromYawPitch(float yawDeg, float pitchDeg) {

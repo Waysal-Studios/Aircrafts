@@ -148,6 +148,40 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             case "taxi", "autotaxi" -> aircraftManager.startAutoTaxiToOtherSide(player);
             case "inventory", "inv", "bag", "realinv" -> pilotInventoryManager.openRealInventoryChest(player);
             case "hud", "pfd", "scoreboard" -> aircraftManager.toggleCockpitHud(player);
+            case "gear", "lg" -> {
+                if (args.length >= 2) {
+                    if (args[1].equalsIgnoreCase("down") || args[1].equalsIgnoreCase("deploy")) {
+                        aircraftManager.setLandingGear(player, true);
+                    } else if (args[1].equalsIgnoreCase("up") || args[1].equalsIgnoreCase("retract")) {
+                        aircraftManager.setLandingGear(player, false);
+                    } else {
+                        aircraftManager.toggleLandingGear(player);
+                    }
+                } else {
+                    aircraftManager.toggleLandingGear(player);
+                }
+            }
+            case "engine", "engines", "eng" -> {
+                if (args.length == 1) {
+                    cockpitMenu.openEnginesDialog(player);
+                } else {
+                    String a1 = args[1].toLowerCase(Locale.ROOT);
+                    if (a1.equals("left") || a1.equals("right") || a1.equals("all") || a1.equals("both") || a1.equals("1") || a1.equals("2")) {
+                        String act = args.length >= 3 ? args[2] : "toggle";
+                        aircraftManager.controlEngine(player, a1, act);
+                    } else {
+                        String side = args.length >= 3 ? args[2] : "all";
+                        aircraftManager.controlEngine(player, side, a1);
+                    }
+                }
+            }
+            case "error", "errors", "fail", "fault" -> {
+                if (args.length == 1) {
+                    cockpitMenu.openErrorsDialog(player);
+                } else {
+                    aircraftManager.triggerSystemError(player, args[1]);
+                }
+            }
             case "abort", "stop" -> aircraftManager.abortFlightOperation(player);
             case "throttle", "thr" -> {
                 if (args.length >= 2) {
@@ -303,7 +337,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         player.sendMessage(Component.text("/aircraft — Open Vanilla Glass Cockpit Menu", NamedTextColor.YELLOW));
         player.sendMessage(Component.text("/aircraft spawn [callsign] — Spawn Short Boeing 787 (10 passenger seats)", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft board [cockpit|cabin] | /aircraft exit — Enter/exit cockpit or cabin", NamedTextColor.WHITE));
-        player.sendMessage(Component.text("/aircraft takeoff | land | taxi | abort | throttle <0-100> | autopilot [x y z]", NamedTextColor.WHITE));
+        player.sendMessage(Component.text("/aircraft takeoff | land | taxi | gear [up|down] | engine <start|stop|toggle> [left|right|all] | errors", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft inventory | hud | fuel | passengers | runway [2500] [35] | undo | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
     }
 
@@ -312,7 +346,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             return filterPrefix(args[0], List.of(
                     "cockpit", "spawn", "remove", "board", "exit",
-                    "takeoff", "land", "taxi", "inventory", "hud", "abort", "throttle", "autopilot",
+                    "takeoff", "land", "taxi", "gear", "engine", "errors", "inventory", "hud", "abort", "throttle", "autopilot",
                     "fuel", "oil", "passengers", "rings", "status", "runway", "undo", "block",
                     "runways", "gpws", "rpm", "reload"
             ));
@@ -320,6 +354,9 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "board" -> filterPrefix(args[1], List.of("cockpit", "cabin"));
+                case "gear", "lg" -> filterPrefix(args[1], List.of("toggle", "down", "up"));
+                case "engine", "engines", "eng" -> filterPrefix(args[1], List.of("start", "stop", "toggle", "left", "right", "all", "fail"));
+                case "error", "errors", "fail", "fault" -> filterPrefix(args[1], List.of("leftfire", "rightfire", "leftfail", "rightfail", "gear", "fuelleak", "ap", "fix"));
                 case "oil" -> filterPrefix(args[1], List.of("16", "64", "256", "1000"));
                 case "remove", "delete", "despawn" -> filterPrefix(args[1], List.of("all"));
                 case "runway" -> filterPrefix(args[1], List.of("2500", "3000", "undo", "cancel"));

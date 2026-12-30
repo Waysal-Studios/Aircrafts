@@ -89,6 +89,18 @@ public final class AircraftHud {
             tail.append(String.format(" | DST %.0fm ETA %s", dist, FlightMath.formatEta(eta)));
         }
 
+        if (ac.isLandingGearMoving()) {
+            tail.append(" | GEAR MOV");
+        }
+        if (ac.isLeftEngineOnFire() || ac.isRightEngineOnFire()) {
+            tail.append(" | ⚠ ENG FIRE!");
+        } else if (ac.isLandingGearBroken()) {
+            tail.append(" | ⚠ GEAR FAULT!");
+        } else if (ac.hasEngineFailure()) {
+            tail.append(" | ⚠ ENG FAIL!");
+        } else if (ac.isFuelLeakActive()) {
+            tail.append(" | ⚠ FUEL LEAK!");
+        }
         if (ac.isAirbrakeActive() && ac.getPhase() == FlightPhase.AIRBORNE) {
             tail.append(" | BRK");
         }

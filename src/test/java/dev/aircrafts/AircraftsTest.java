@@ -40,10 +40,11 @@ class AircraftsTest {
             // All passenger seats should be behind cockpit
             assertTrue(seat.localZ() < AircraftSeatLayout.PILOT_SEAT.localZ());
         }
+        assertEquals(2, PilotInventoryManager.GEAR_LEVER_SLOT);
         assertEquals(4, PilotInventoryManager.CENTER_COCKPIT_SLOT);
         assertEquals(7, PilotInventoryManager.INVENTORY_CHEST_SLOT);
-        assertEquals(5, PilotInventoryManager.ControlAction.values().length,
-                "Pilot hotbar should have 5 controls: Throttle Down, Throttle Up, Cockpit Menu, Real Inventory Chest, Leave Cockpit");
+        assertEquals(6, PilotInventoryManager.ControlAction.values().length,
+                "Pilot hotbar should have 6 controls: Throttle Down, Throttle Up, Gear Lever, Cockpit Menu, Real Inventory Chest, Leave Cockpit");
     }
 
     @Test
@@ -225,6 +226,48 @@ class AircraftsTest {
         assertEquals("45s", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(45.0));
         assertEquals("12m", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(720.0));
         assertEquals("2h05m", dev.aircrafts.hud.CockpitScoreboardHud.formatEndurance(7500.0));
+    }
+
+    @Test
+    void landingGearEnginesAndSystemErrorsStateMachineWorks() {
+        var ac = new dev.aircrafts.model.Boeing787Aircraft(
+                java.util.UUID.randomUUID(), "B787-TEST", java.util.UUID.randomUUID(), "Pilot",
+                new org.bukkit.Location(null, 0, 64, 0, 0f, 0f), 500);
+
+        // Gear starts DOWN, transits UP over 50 ticks
+        assertTrue(ac.isLandingGearDeployed());
+        assertTrue(ac.startGearTransit(false, 100L));
+        assertTrue(ac.isLandingGearMoving());
+        assertFalse(ac.tickLandingGear(120L));
+        assertTrue(ac.tickLandingGear(150L));
+        assertTrue(ac.isLandingGearLockedUp());
+
+        // Dual Left & Right GEnx engines start OFF, spool up independently over 60 ticks
+        assertEquals(0.0, ac.getEngineThrustMultiplier(), 1e-6);
+        assertTrue(ac.startLeftEngine(200L));
+        assertEquals(1, ac.tickEngines(260L, true));
+        assertTrue(ac.isLeftEngineRunning());
+        assertEquals(0.55, ac.getEngineThrustMultiplier(), 1e-6);
+        assertEquals(1.0, ac.getAsymmetricYawDirection(), 1e-6);
+
+        assertTrue(ac.startRightEngine(300L));
+        assertEquals(2, ac.tickEngines(360L, true));
+        assertTrue(ac.areBothEnginesRunning());
+        assertEquals(1.0, ac.getEngineThrustMultiplier(), 1e-6);
+        assertEquals(0.0, ac.getAsymmetricYawDirection(), 1e-6);
+
+        // System errors: Left Engine Fire, Broken Gear, Fuel Leak, AP Fault -> Fix All
+        ac.setLeftEngineOnFire(true);
+        ac.setLandingGearBroken(true);
+        ac.setFuelLeakActive(true);
+        ac.setAutopilotBroken(true);
+        assertTrue(ac.isLeftEngineOnFire());
+        assertEquals(dev.aircrafts.model.Boeing787Aircraft.EngineState.FAILED, ac.getLeftEngineState());
+        assertEquals(4, ac.countActiveSystemErrors());
+
+        ac.clearAllSystemErrors();
+        assertFalse(ac.hasAnySystemError());
+        assertEquals(0, ac.countActiveSystemErrors());
     }
 
     @Test

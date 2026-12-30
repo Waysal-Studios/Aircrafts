@@ -38,11 +38,13 @@ public final class PilotInventoryManager {
     public enum ControlAction {
         THROTTLE_DOWN,
         THROTTLE_UP,
+        TOGGLE_GEAR,
         COCKPIT_MENU,
         OPEN_INVENTORY,
         EXIT_COCKPIT
     }
 
+    public static final int GEAR_LEVER_SLOT = 2;
     public static final int CENTER_COCKPIT_SLOT = 4;
     public static final int INVENTORY_CHEST_SLOT = 7;
 
@@ -351,6 +353,14 @@ public final class PilotInventoryManager {
         inv.setItem(1, makeControlItem(Material.LIME_DYE, ControlAction.THROTTLE_UP,
                 Component.text("Throttle Up (+10%)", NamedTextColor.GREEN, TextDecoration.BOLD),
                 List.of(Component.text("Right-click to increase engine throttle", NamedTextColor.GRAY))));
+
+        // Slot 2 (Key 3): Landing Gear Lever
+        inv.setItem(GEAR_LEVER_SLOT, makeControlItem(Material.LEVER, ControlAction.TOGGLE_GEAR,
+                Component.text("Landing Gear Lever", NamedTextColor.YELLOW, TextDecoration.BOLD),
+                List.of(
+                        Component.text("Right-click to deploy / retract landing gear", NamedTextColor.YELLOW),
+                        Component.text("Must be DOWN to land safely!", NamedTextColor.GRAY)
+                )));
 
         // Slot 4 (Key 5, CENTER): Vanilla Server Dialog Cockpit Menu
         inv.setItem(CENTER_COCKPIT_SLOT, makeControlItem(Material.COMPASS, ControlAction.COCKPIT_MENU,

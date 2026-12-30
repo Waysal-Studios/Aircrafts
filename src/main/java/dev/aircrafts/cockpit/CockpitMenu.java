@@ -193,6 +193,41 @@ public final class CockpitMenu {
                     150,
                     this::openThrottleDialog
             ));
+            String gearTag = switch (ac.getGearState()) {
+                case DOWN -> ac.isLandingGearBroken() ? "JAMMED DN" : "DOWN";
+                case UP -> ac.isLandingGearBroken() ? "JAMMED UP" : "UP";
+                case DEPLOYING -> "LOWERING...";
+                case RETRACTING -> "RETRACTING...";
+            };
+            NamedTextColor gearColor = ac.isLandingGearBroken() ? NamedTextColor.RED
+                    : (ac.isLandingGearDeployed() ? NamedTextColor.GREEN : (ac.isLandingGearMoving() ? NamedTextColor.YELLOW : NamedTextColor.AQUA));
+            actions.add(button(
+                    Component.text("Landing Gear: " + gearTag, gearColor, TextDecoration.BOLD),
+                    Component.text("Toggle hydraulic landing gear DOWN / UP (also Hotbar Slot 3 Lever)", NamedTextColor.GRAY),
+                    150,
+                    p -> {
+                        aircraftManager.toggleLandingGear(p);
+                        openCockpit(p);
+                    }
+            ));
+            String engTag = "L:" + shortEngineTag(ac.getLeftEngineState(), ac.isLeftEngineOnFire())
+                    + " R:" + shortEngineTag(ac.getRightEngineState(), ac.isRightEngineOnFire());
+            NamedTextColor engColor = (ac.isLeftEngineOnFire() || ac.isRightEngineOnFire() || ac.hasEngineFailure())
+                    ? NamedTextColor.RED : (ac.areBothEnginesRunning() ? NamedTextColor.GREEN : NamedTextColor.YELLOW);
+            actions.add(button(
+                    Component.text("Engines (" + engTag + ")", engColor, TextDecoration.BOLD),
+                    Component.text("Start, stop, or toggle Left (ENG 1) & Right (ENG 2) GEnx turbofans", NamedTextColor.GRAY),
+                    150,
+                    this::openEnginesDialog
+            ));
+            int errCount = ac.countActiveSystemErrors();
+            actions.add(button(
+                    Component.text(errCount > 0 ? "Errors (" + errCount + " ACTIVE!)" : "Errors",
+                            errCount > 0 ? NamedTextColor.RED : NamedTextColor.DARK_RED, TextDecoration.BOLD),
+                    Component.text("Trigger or repair aircraft failures (Engine Fire, Broken Gear, Fuel Leak, AP Fault)", NamedTextColor.GRAY),
+                    150,
+                    this::openErrorsDialog
+            ));
             actions.add(button(
                     Component.text("Abort / Cut Throttle", NamedTextColor.RED),
                     Component.text("Abort ground roll or cut Autopilot & throttle", NamedTextColor.GRAY),
@@ -361,6 +396,224 @@ public final class CockpitMenu {
                 .type(DialogType.multiAction(actions).columns(2).build()));
 
         player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1c. Dual Left & Right GEnx Engine Control Panel Dialog
+    // -------------------------------------------------------------------------
+
+    public void openEnginesDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        if (ac == null) {
+            openCockpit(player);
+            return;
+        }
+        String leftStatus = formatEngineFullStatus(ac.getLeftEngineState(), ac.isLeftEngineOnFire(), ac.getLeftEngineN1());
+        String rightStatus = formatEngineFullStatus(ac.getRightEngineState(), ac.isRightEngineOnFire(), ac.getRightEngineN1());
+        int thrustPct = (int) Math.round(ac.getEngineThrustMultiplier() * 100.0);
+
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(Component.text("ENG 1 (Left): ", NamedTextColor.GRAY)
+                        .append(Component.text(leftStatus, colorForEngine(ac.getLeftEngineState(), ac.isLeftEngineOnFire()), TextDecoration.BOLD))),
+                DialogBody.plainMessage(Component.text("ENG 2 (Right): ", NamedTextColor.GRAY)
+                        .append(Component.text(rightStatus, colorForEngine(ac.getRightEngineState(), ac.isRightEngineOnFire()), TextDecoration.BOLD))),
+                DialogBody.plainMessage(Component.text("Available Thrust: " + thrustPct + "% | Fuel Tank: "
+                        + ac.getFuelCount() + " | Single-engine flight pulls yaw toward dead engine.", NamedTextColor.YELLOW))
+        );
+
+        boolean leftActive = ac.isLeftEngineRunning() || ac.getLeftEngineState() == Boeing787Aircraft.EngineState.STARTING;
+        boolean rightActive = ac.isRightEngineRunning() || ac.getRightEngineState() == Boeing787Aircraft.EngineState.STARTING;
+
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(button(
+                Component.text(leftActive ? "Left Engine (ENG 1): ON → Stop" : "Left Engine (ENG 1): OFF → Start",
+                        leftActive ? NamedTextColor.GREEN : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Toggle Left GEnx turbofan engine", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.controlEngine(p, "left", "toggle");
+                    openEnginesDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text(rightActive ? "Right Engine (ENG 2): ON → Stop" : "Right Engine (ENG 2): OFF → Start",
+                        rightActive ? NamedTextColor.GREEN : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Toggle Right GEnx turbofan engine", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.controlEngine(p, "right", "toggle");
+                    openEnginesDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Start Both Engines", NamedTextColor.AQUA, TextDecoration.BOLD),
+                Component.text("Spool up Left (ENG 1) & Right (ENG 2) together", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.controlEngine(p, "all", "start");
+                    openEnginesDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Shutdown Both Engines", NamedTextColor.RED, TextDecoration.BOLD),
+                Component.text("Cut fuel to both Left & Right engines", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.controlEngine(p, "all", "stop");
+                    openEnginesDialog(p);
+                }
+        ));
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Boeing 787 GEnx Engines", NamedTextColor.GOLD, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1d. Aircraft System Errors / Emergency Failure Simulator Dialog
+    // -------------------------------------------------------------------------
+
+    public void openErrorsDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        if (ac == null) {
+            openCockpit(player);
+            return;
+        }
+        int activeErrors = ac.countActiveSystemErrors();
+        List<DialogBody> body = List.of(
+                DialogBody.plainMessage(Component.text(activeErrors == 0
+                        ? "All Boeing 787 systems nominal — click any button below to simulate a failure."
+                        : "⚠ " + activeErrors + " ACTIVE SYSTEM ERROR(S)! Click again to clear or use Fix All Errors.",
+                        activeErrors == 0 ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD))
+        );
+
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(button(
+                Component.text("Left Engine Fire: " + (ac.isLeftEngineOnFire() ? "ACTIVE!" : "OFF"),
+                        ac.isLeftEngineOnFire() ? NamedTextColor.RED : NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Ignite/extinguish Left GEnx (ENG 1) fire with flames, smoke & asymmetric thrust", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "leftfire");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Right Engine Fire: " + (ac.isRightEngineOnFire() ? "ACTIVE!" : "OFF"),
+                        ac.isRightEngineOnFire() ? NamedTextColor.RED : NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Ignite/extinguish Right GEnx (ENG 2) fire with flames, smoke & asymmetric thrust", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "rightfire");
+                    openErrorsDialog(p);
+                }
+        ));
+        boolean lFail = ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED;
+        actions.add(button(
+                Component.text("Left Engine Failure: " + (lFail ? "FAILED" : "OK"),
+                        lFail ? NamedTextColor.RED : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Fail/repair Left Engine (ENG 1) flameout without fire", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "leftfail");
+                    openErrorsDialog(p);
+                }
+        ));
+        boolean rFail = ac.getRightEngineState() == Boeing787Aircraft.EngineState.FAILED;
+        actions.add(button(
+                Component.text("Right Engine Failure: " + (rFail ? "FAILED" : "OK"),
+                        rFail ? NamedTextColor.RED : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Fail/repair Right Engine (ENG 2) flameout without fire", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "rightfail");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Landing Gear Broken: " + (ac.isLandingGearBroken() ? "JAMMED!" : "OK"),
+                        ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Jam/repair hydraulic landing gear in its current position (UP or DOWN)", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "gear");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Fuel Leak: " + (ac.isFuelLeakActive() ? "LEAKING!" : "OK"),
+                        ac.isFuelLeakActive() ? NamedTextColor.RED : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Trigger/seal rapid fuel tank leak (6x fuel drain + belly trail)", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "fuelleak");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Autopilot Fault: " + (ac.isAutopilotBroken() ? "OFFLINE!" : "OK"),
+                        ac.isAutopilotBroken() ? NamedTextColor.RED : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                Component.text("Disable/restore Autopilot flight computer (manual flying only)", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "ap");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(button(
+                Component.text("Fix All Errors", NamedTextColor.GREEN, TextDecoration.BOLD),
+                Component.text("Extinguish fires, repair hydraulics/engines/AP, and seal fuel leak", NamedTextColor.GRAY),
+                175,
+                p -> {
+                    aircraftManager.triggerSystemError(p, "fix");
+                    openErrorsDialog(p);
+                }
+        ));
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("⚠ Aircraft System Errors", NamedTextColor.RED, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    private static String shortEngineTag(Boeing787Aircraft.EngineState state, boolean onFire) {
+        if (onFire) return "FIRE";
+        return switch (state) {
+            case RUNNING -> "ON";
+            case STARTING -> "STRT";
+            case FAILED -> "FAIL";
+            case OFF -> "OFF";
+        };
+    }
+
+    private static String formatEngineFullStatus(Boeing787Aircraft.EngineState state, boolean onFire, double n1) {
+        if (onFire) return "FIRE! (0% N1)";
+        return switch (state) {
+            case RUNNING -> String.format("RUNNING (%.0f%% N1)", n1);
+            case STARTING -> String.format("STARTING (%.0f%% N1)", n1);
+            case FAILED -> "FAILED (0% N1)";
+            case OFF -> "OFF (0% N1)";
+        };
+    }
+
+    private static NamedTextColor colorForEngine(Boeing787Aircraft.EngineState state, boolean onFire) {
+        if (onFire || state == Boeing787Aircraft.EngineState.FAILED) return NamedTextColor.RED;
+        return switch (state) {
+            case RUNNING -> NamedTextColor.GREEN;
+            case STARTING -> NamedTextColor.YELLOW;
+            default -> NamedTextColor.GRAY;
+        };
     }
 
     // -------------------------------------------------------------------------

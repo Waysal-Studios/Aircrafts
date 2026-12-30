@@ -181,6 +181,7 @@ public final class AircraftListener implements Listener {
         switch (action) {
             case THROTTLE_DOWN -> aircraftManager.adjustThrottle(player, -10.0);
             case THROTTLE_UP -> aircraftManager.adjustThrottle(player, 10.0);
+            case TOGGLE_GEAR -> aircraftManager.toggleLandingGear(player);
             case COCKPIT_MENU -> cockpitMenu.openCockpit(player);
             case OPEN_INVENTORY -> pilotInventoryManager.openRealInventoryChest(player);
             case EXIT_COCKPIT -> aircraftManager.exitAircraft(player, false);

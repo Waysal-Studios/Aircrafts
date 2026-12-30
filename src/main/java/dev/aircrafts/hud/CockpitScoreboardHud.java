@@ -152,20 +152,27 @@ public final class CockpitScoreboardHud {
                 .append(Component.text(String.format("R %+.0f°", rollDeg), NamedTextColor.AQUA));
 
         double thrRatio = Math.max(0.0, Math.min(1.0, ac.getThrottlePercent() / 100.0));
-        Component thrLine = Component.text("Throttle: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("%.0f%% ", ac.getThrottlePercent()),
-                        ac.getThrottlePercent() >= 85.0 ? NamedTextColor.GOLD : NamedTextColor.GREEN, TextDecoration.BOLD))
-                .append(Component.text(FlightMath.progressBar(thrRatio, 6), NamedTextColor.YELLOW));
+        Component thrLine = Component.text("Eng: ", NamedTextColor.GRAY)
+                .append(formatHudEngineBadge("L", ac.getLeftEngineState(), ac.isLeftEngineOnFire(), ac.getLeftEngineN1()))
+                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                .append(formatHudEngineBadge("R", ac.getRightEngineState(), ac.isRightEngineOnFire(), ac.getRightEngineN1()))
+                .append(Component.text(String.format(" %.0f%%", ac.getThrottlePercent()), NamedTextColor.YELLOW));
 
+        Component gearComp = switch (ac.getGearState()) {
+            case DOWN -> Component.text(ac.isLandingGearBroken() ? "JAM-DN" : "DN",
+                    ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.GREEN, TextDecoration.BOLD);
+            case UP -> Component.text(ac.isLandingGearBroken() ? "JAM-UP" : "UP",
+                    ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.AQUA, TextDecoration.BOLD);
+            case DEPLOYING, RETRACTING -> Component.text("MOV", NamedTextColor.YELLOW, TextDecoration.BOLD);
+        };
         Component sysLine = Component.text("Gear: ", NamedTextColor.GRAY)
-                .append(Component.text(ac.isLandingGearDeployed() ? "DN" : "UP",
-                        ac.isLandingGearDeployed() ? NamedTextColor.GREEN : NamedTextColor.AQUA, TextDecoration.BOLD))
+                .append(gearComp)
                 .append(Component.text(" │ Brk: ", NamedTextColor.DARK_GRAY))
                 .append(Component.text(ac.isAirbrakeActive() ? "ON" : "OFF",
                         ac.isAirbrakeActive() ? NamedTextColor.GOLD : NamedTextColor.GRAY))
                 .append(Component.text(" │ AP: ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(ac.isAutopilotEnabled() ? "ON" : "OFF",
-                        ac.isAutopilotEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED, TextDecoration.BOLD));
+                .append(Component.text(ac.isAutopilotBroken() ? "ERR" : (ac.isAutopilotEnabled() ? "ON" : "OFF"),
+                        ac.isAutopilotBroken() ? NamedTextColor.RED : (ac.isAutopilotEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED), TextDecoration.BOLD));
 
         double fuelSec = estimateFuelSeconds(ac, config);
         NamedTextColor fuelColor = ac.getFuelCount() > 100 ? NamedTextColor.GREEN
@@ -176,7 +183,7 @@ public final class CockpitScoreboardHud {
 
         Component destLine = buildDestinationLine(ac);
         Component progressLine = buildProgressLine(ac, config);
-        Component alertLine = buildAlertLine(ac, runwayWarning, gpwsThreat);
+        Component alertLine = buildAlertLine(ac, agl, runwayWarning, gpwsThreat);
 
         for (Player occ : occupants) {
             if (!occ.isOnline()) continue;
@@ -254,7 +261,20 @@ public final class CockpitScoreboardHud {
                 .append(Component.text("Set Dest in Cockpit", NamedTextColor.DARK_GRAY));
     }
 
-    private static Component buildAlertLine(Boeing787Aircraft ac, String runwayWarning,
+    private static Component formatHudEngineBadge(String prefix, Boeing787Aircraft.EngineState state,
+                                                  boolean onFire, double n1) {
+        if (onFire) {
+            return Component.text(prefix + ":FIRE", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        return switch (state) {
+            case RUNNING -> Component.text(String.format("%s:%.0f%%", prefix, n1), NamedTextColor.GREEN, TextDecoration.BOLD);
+            case STARTING -> Component.text(prefix + ":STRT", NamedTextColor.YELLOW, TextDecoration.BOLD);
+            case FAILED -> Component.text(prefix + ":FAIL", NamedTextColor.RED, TextDecoration.BOLD);
+            case OFF -> Component.text(prefix + ":OFF", NamedTextColor.DARK_GRAY);
+        };
+    }
+
+    private static Component buildAlertLine(Boeing787Aircraft ac, double agl, String runwayWarning,
                                             RunwayAnalyzer.GpwsThreat gpwsThreat) {
         if (gpwsThreat != null && gpwsThreat.isDanger()) {
             String haz = switch (gpwsThreat.hazard()) {
@@ -264,6 +284,29 @@ public final class CockpitScoreboardHud {
             };
             return Component.text("⚠ " + haz + " PULL UP ", NamedTextColor.RED, TextDecoration.BOLD)
                     .append(Component.text(String.format("(%.0fm)", gpwsThreat.distanceBlocks()), NamedTextColor.YELLOW));
+        }
+        if (ac.isLeftEngineOnFire() || ac.isRightEngineOnFire()) {
+            String which = (ac.isLeftEngineOnFire() && ac.isRightEngineOnFire()) ? "BOTH ENG"
+                    : (ac.isLeftEngineOnFire() ? "ENG 1" : "ENG 2");
+            return Component.text("⚠ " + which + " FIRE!", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        if (ac.getPhase() == FlightPhase.AIRBORNE && !ac.isLandingGearDeployed() && agl <= 45.0 && ac.getVelocityBpt().getY() < -0.04) {
+            return Component.text("⚠ TOO LOW — GEAR!", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        if (ac.isLandingGearBroken()) {
+            return Component.text("⚠ GEAR HYD FAULT!", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        if (ac.hasEngineFailure()) {
+            String which = (ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED
+                    && ac.getRightEngineState() == Boeing787Aircraft.EngineState.FAILED) ? "BOTH ENG"
+                    : (ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED ? "ENG 1" : "ENG 2");
+            return Component.text("⚠ " + which + " FAILED!", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        if (ac.isFuelLeakActive()) {
+            return Component.text("⚠ FUEL LEAK!", NamedTextColor.RED, TextDecoration.BOLD);
+        }
+        if (ac.isAutopilotBroken()) {
+            return Component.text("⚠ AP FAULT!", NamedTextColor.RED, TextDecoration.BOLD);
         }
         if (runwayWarning != null && !runwayWarning.isBlank()) {
             return Component.text("⚠ " + runwayWarning, NamedTextColor.RED, TextDecoration.BOLD);
