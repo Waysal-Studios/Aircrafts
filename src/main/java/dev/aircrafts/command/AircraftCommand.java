@@ -1,6 +1,7 @@
 package dev.aircrafts.command;
 
 import dev.aircrafts.AircraftsPlugin;
+import dev.aircrafts.airport.AirportBuilder;
 import dev.aircrafts.cockpit.CockpitMenu;
 import dev.aircrafts.cockpit.PilotInventoryManager;
 import dev.aircrafts.flight.AircraftManager;
@@ -38,13 +39,15 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
     private final CockpitMenu cockpitMenu;
     private final RunwayRegistry runwayRegistry;
     private final RunwayBuilder runwayBuilder;
+    private final AirportBuilder airportBuilder;
     private final AircraftResourcePackInstaller resourcePackInstaller;
 
     public AircraftCommand(AircraftsPlugin plugin, AircraftManager aircraftManager,
                            PilotInventoryManager pilotInventoryManager,
                            OilFuelManager oilFuelManager,
                            CockpitMenu cockpitMenu, RunwayRegistry runwayRegistry,
-                           RunwayBuilder runwayBuilder, AircraftResourcePackInstaller resourcePackInstaller) {
+                           RunwayBuilder runwayBuilder, AirportBuilder airportBuilder,
+                           AircraftResourcePackInstaller resourcePackInstaller) {
         this.plugin = plugin;
         this.aircraftManager = aircraftManager;
         this.pilotInventoryManager = pilotInventoryManager;
@@ -52,6 +55,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         this.cockpitMenu = cockpitMenu;
         this.runwayRegistry = runwayRegistry;
         this.runwayBuilder = runwayBuilder;
+        this.airportBuilder = airportBuilder;
         this.resourcePackInstaller = resourcePackInstaller;
     }
 
@@ -244,12 +248,24 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             }
             case "status", "info" -> cockpitMenu.openStatusDialog(player);
             case "runway" -> handleRunwayBuild(player, args);
+            case "airport" -> handleAirportCommand(player, args);
             case "undo" -> {
                 if (!player.hasPermission("aircrafts.runway.build")) {
-                    player.sendMessage(Component.text("[Runway Undo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                    player.sendMessage(Component.text("[Undo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
                     return true;
                 }
-                runwayBuilder.undoLastBuild(player);
+                if (airportBuilder.getUndoCount(player.getUniqueId()) > 0 && runwayBuilder.getUndoCount(player.getUniqueId()) == 0) {
+                    airportBuilder.undoLastAirport(player);
+                } else {
+                    runwayBuilder.undoLastBuild(player);
+                }
+            }
+            case "redo" -> {
+                if (!player.hasPermission("aircrafts.runway.build")) {
+                    player.sendMessage(Component.text("[Redo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                    return true;
+                }
+                airportBuilder.redoLastAirport(player);
             }
             case "block", "blocks" -> {
                 String name = args.length >= 2 ? args[1] : null;
@@ -291,6 +307,58 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             }
         }
         cockpitMenu.openAutopilotMenu(player);
+    }
+
+    private void handleAirportCommand(Player player, String[] args) {
+        if (!player.hasPermission("aircrafts.runway.build")) {
+            player.sendMessage(Component.text("[Airport] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+            return;
+        }
+        if (args.length == 1) {
+            cockpitMenu.openAirportBuilderDialog(player);
+            return;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
+        switch (action) {
+            case "confirm", "build" -> airportBuilder.confirmBuild(player);
+            case "cancel" -> airportBuilder.cancelActiveOrPreview(player);
+            case "undo" -> airportBuilder.undoLastAirport(player);
+            case "redo" -> airportBuilder.redoLastAirport(player);
+            case "preview" -> {
+                if (args.length < 3) {
+                    cockpitMenu.openAirportSetupDialog(player);
+                    return;
+                }
+                boolean clearAbove = true;
+                int endIdx = args.length;
+                String last = args[args.length - 1].toLowerCase(Locale.ROOT);
+                if (args.length >= 4 && (last.equals("true") || last.equals("false") || last.equals("yes") || last.equals("no"))) {
+                    clearAbove = last.equals("true") || last.equals("yes");
+                    endIdx = args.length - 1;
+                }
+                StringBuilder sb = new StringBuilder();
+                for (int i = 2; i < endIdx; i++) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append(args[i]);
+                }
+                var layout = airportBuilder.previewAirport(player, sb.toString(), clearAbove);
+                if (layout != null) {
+                    cockpitMenu.openAirportConfirmDialog(player);
+                }
+            }
+            default -> {
+                // Treat `/aircraft airport <name>` directly as previewing that airport!
+                StringBuilder sb = new StringBuilder();
+                for (int i = 1; i < args.length; i++) {
+                    if (sb.length() > 0) sb.append(' ');
+                    sb.append(args[i]);
+                }
+                var layout = airportBuilder.previewAirport(player, sb.toString(), true);
+                if (layout != null) {
+                    cockpitMenu.openAirportConfirmDialog(player);
+                }
+            }
+        }
     }
 
     private void handleRunwayBuild(Player player, String[] args) {
@@ -355,7 +423,8 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         player.sendMessage(Component.text("/aircraft spawn [callsign] — Spawn Short Boeing 787 (10 passenger seats)", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft board [cockpit|cabin] | /aircraft exit — Enter/exit cockpit or cabin", NamedTextColor.WHITE));
         player.sendMessage(Component.text("/aircraft takeoff | land | taxi | gear [up|down] | engine <start|stop|toggle> [left|right|all] | errors", NamedTextColor.WHITE));
-        player.sendMessage(Component.text("/aircraft inventory | hud | fuel | passengers | runway [2500] [35] | undo | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
+        player.sendMessage(Component.text("/aircraft airport [preview <name> [true|false] | confirm | cancel | undo | redo] — 3x 4km Airport Builder", NamedTextColor.AQUA));
+        player.sendMessage(Component.text("/aircraft inventory | hud | fuel | passengers | runway [2500] [35] | undo | redo | block [name] | gpws | rpm | reload", NamedTextColor.WHITE));
     }
 
     @Override
@@ -364,7 +433,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             return filterPrefix(args[0], List.of(
                     "cockpit", "spawn", "remove", "board", "exit",
                     "takeoff", "land", "taxi", "gear", "engine", "errors", "inventory", "hud", "abort", "throttle", "autopilot",
-                    "fuel", "oil", "passengers", "rings", "status", "runway", "undo", "block",
+                    "fuel", "oil", "passengers", "rings", "status", "airport", "runway", "undo", "redo", "block",
                     "runways", "gpws", "rpm", "reload"
             ));
         }
@@ -377,6 +446,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
                 case "error", "errors", "fail", "fault" -> filterPrefix(args[1], List.of("leftfire", "rightfire", "leftfail", "rightfail", "gear", "fuelleak", "ap", "fix"));
                 case "oil" -> filterPrefix(args[1], List.of("16", "64", "256", "1000"));
                 case "remove", "delete", "despawn" -> filterPrefix(args[1], List.of("all"));
+                case "airport" -> filterPrefix(args[1], List.of("preview", "confirm", "cancel", "undo", "redo"));
                 case "runway" -> filterPrefix(args[1], List.of("2500", "3000", "undo", "cancel"));
                 case "runways" -> filterPrefix(args[1], List.of("list", "rename", "type", "delete"));
                 case "gpws" -> filterPrefix(args[1], List.of("test", "push"));

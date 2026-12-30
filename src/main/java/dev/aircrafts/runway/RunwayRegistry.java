@@ -379,6 +379,16 @@ public final class RunwayRegistry {
         return false;
     }
 
+    /**
+     * Directly registers (or replaces) a complete runway, used by the International Airport Builder
+     * to auto-register all 3 4km runways with airport name and ICAO codes.
+     */
+    public void registerCompleteRunway(SavedRunway runway) {
+        if (runway == null || runway.getName() == null || runway.getName().isBlank()) return;
+        runways.put(normalizeKey(runway.getName()), runway);
+        saveAll();
+    }
+
     public Optional<SavedRunway> getRunway(String name) {
         if (name == null) return Optional.empty();
         return Optional.ofNullable(runways.get(normalizeKey(name)));

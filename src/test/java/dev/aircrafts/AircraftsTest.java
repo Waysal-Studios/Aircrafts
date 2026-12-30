@@ -374,4 +374,76 @@ class AircraftsTest {
         assertTrue(FlightMath.isTakeoffReady(v, vR, dist, targetDist), "Should reach liftoff");
         assertEquals(targetDist, dist, 15.0, "Liftoff should occur right at configured 1200 blocks");
     }
+
+    @Test
+    void airportLayoutCreatesThree4KmRunwaysAndPreviewFootprints() {
+        var layout = new dev.aircrafts.airport.AirportLayout(
+                "HKG Intl", "world", 1000, 64, 2000,
+                dev.aircrafts.runway.RunwayPattern.CardinalHeading.EAST, true
+        );
+        assertEquals("HKG Intl", layout.getAirportName());
+        assertTrue(layout.isClearAbove());
+        assertEquals(3, layout.getRunways().size());
+
+        for (var spec : layout.getRunways()) {
+            assertTrue(spec.registeredName().startsWith("HKG Intl RWY "),
+                    "Runway should include airport name & ICAO code: " + spec.registeredName());
+            double len = Math.hypot(spec.endX() - spec.startX(), spec.endZ() - spec.startZ());
+            assertEquals(3999.0, len, 0.5, "Every airport runway must be 4,000 blocks long");
+            var saved = spec.toSavedRunway("world");
+            assertTrue(saved.isComplete());
+            assertEquals(spec.registeredName(), saved.getName());
+        }
+
+        // Verify BlueMap preview covers all 3 runways + terminal, tower, apron, hangars, fuel farm, fire station
+        var boxes = layout.getPreviewFootprints();
+        assertEquals(10, boxes.size());
+    }
+
+    @Test
+    void airportHistoryStoreGzipRoundTripSupportsUndoAndRedo() throws Exception {
+        Path tmp = Files.createTempFile("airport-journal-", ".bin.gz");
+        try {
+            java.util.List<String> palette;
+            try (var writer = new dev.aircrafts.airport.AirportHistoryStore.JournalWriter(tmp)) {
+                writer.recordStrings(10, 64, 20, "minecraft:grass_block", "minecraft:black_concrete");
+                writer.recordStrings(11, 65, 20, "minecraft:stone", "minecraft:air");
+                // Identical before/after should be skipped
+                writer.recordStrings(12, 65, 20, "minecraft:air", "minecraft:air");
+                assertEquals(2L, writer.getCount());
+                palette = writer.getPaletteSnapshot();
+            }
+
+            try (var reader = new dev.aircrafts.airport.AirportHistoryStore.JournalReader(tmp)) {
+                var c1 = reader.next();
+                assertNotNull(c1);
+                assertEquals(10, c1.x());
+                assertEquals("minecraft:grass_block", palette.get(c1.beforeId()));
+                assertEquals("minecraft:black_concrete", palette.get(c1.afterId()));
+
+                var c2 = reader.next();
+                assertNotNull(c2);
+                assertEquals(11, c2.x());
+                assertEquals("minecraft:stone", palette.get(c2.beforeId()));
+                assertEquals("minecraft:air", palette.get(c2.afterId()));
+
+                assertNull(reader.next());
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    @Test
+    void smallGroundCoverBlocksDoNotBlockOrCrashAircraft() {
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("SNOW"));
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("WHITE_CARPET"));
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("RED_CARPET"));
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("MOSS_CARPET"));
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("STONE_PRESSURE_PLATE"));
+        assertTrue(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("RAIL"));
+        assertFalse(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("STONE"));
+        assertFalse(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("BLACK_CONCRETE"));
+        assertFalse(dev.aircrafts.flight.RunwayAnalyzer.isSmallPassableMaterialName("BRICKS"));
+    }
 }

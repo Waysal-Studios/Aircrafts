@@ -1,0 +1,130 @@
+{
+  "providers": [
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_787_badge.png",
+      "ascent": 8,
+      "height": 10,
+      "chars": [
+        "\ue700"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_speed.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue701"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_altitude.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue702"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_compass.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue703"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_engine.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue704"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_gear.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue705"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_fuel.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue706"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_autopilot.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue707"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_warning.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue708"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/icon_airport.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\ue709"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/bar_cyan.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\ue70a"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/bar_green.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\ue70b"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/bar_amber.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\ue70c"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "aircrafts:font/bar_empty.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\ue70d"
+      ]
+    }
+  ]
+}

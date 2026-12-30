@@ -1,6 +1,8 @@
 package dev.aircrafts.cockpit;
 
 import dev.aircrafts.AircraftsPlugin;
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -345,17 +347,17 @@ public final class PilotInventoryManager {
         inv.clear();
 
         // Slot 0 (Key 1): Throttle Down
-        inv.setItem(0, makeControlItem(Material.RED_DYE, ControlAction.THROTTLE_DOWN,
+        inv.setItem(0, makeControlItem(Material.RED_DYE, "throttle_down", ControlAction.THROTTLE_DOWN,
                 Component.text("Throttle Down (-10%)", NamedTextColor.RED, TextDecoration.BOLD),
                 List.of(Component.text("Right-click to decrease engine throttle", NamedTextColor.GRAY))));
 
         // Slot 1 (Key 2): Throttle Up
-        inv.setItem(1, makeControlItem(Material.LIME_DYE, ControlAction.THROTTLE_UP,
+        inv.setItem(1, makeControlItem(Material.LIME_DYE, "throttle_up", ControlAction.THROTTLE_UP,
                 Component.text("Throttle Up (+10%)", NamedTextColor.GREEN, TextDecoration.BOLD),
                 List.of(Component.text("Right-click to increase engine throttle", NamedTextColor.GRAY))));
 
         // Slot 2 (Key 3): Landing Gear Lever
-        inv.setItem(GEAR_LEVER_SLOT, makeControlItem(Material.LEVER, ControlAction.TOGGLE_GEAR,
+        inv.setItem(GEAR_LEVER_SLOT, makeControlItem(Material.LEVER, "gear_lever", ControlAction.TOGGLE_GEAR,
                 Component.text("Landing Gear Lever", NamedTextColor.YELLOW, TextDecoration.BOLD),
                 List.of(
                         Component.text("Right-click to deploy / retract landing gear", NamedTextColor.YELLOW),
@@ -363,7 +365,7 @@ public final class PilotInventoryManager {
                 )));
 
         // Slot 4 (Key 5, CENTER): Vanilla Server Dialog Cockpit Menu
-        inv.setItem(CENTER_COCKPIT_SLOT, makeControlItem(Material.COMPASS, ControlAction.COCKPIT_MENU,
+        inv.setItem(CENTER_COCKPIT_SLOT, makeControlItem(Material.COMPASS, "cockpit_mfd", ControlAction.COCKPIT_MENU,
                 Component.text("Boeing 787 Cockpit", NamedTextColor.AQUA, TextDecoration.BOLD),
                 List.of(
                         Component.text("Right-click to open the Vanilla Cockpit Menu", NamedTextColor.YELLOW),
@@ -371,7 +373,7 @@ public final class PilotInventoryManager {
                 )));
 
         // Slot 7 (Key 8): Real Game Inventory Chest
-        inv.setItem(INVENTORY_CHEST_SLOT, makeControlItem(Material.CHEST, ControlAction.OPEN_INVENTORY,
+        inv.setItem(INVENTORY_CHEST_SLOT, makeControlItem(Material.CHEST, "pilot_flight_bag", ControlAction.OPEN_INVENTORY,
                 Component.text("Real Inventory", NamedTextColor.GOLD, TextDecoration.BOLD),
                 List.of(
                         Component.text("Right-click to access your real game inventory", NamedTextColor.YELLOW),
@@ -379,24 +381,24 @@ public final class PilotInventoryManager {
                 )));
 
         // Slot 8 (Key 9): Leave Cockpit
-        inv.setItem(8, makeControlItem(Material.OAK_DOOR, ControlAction.EXIT_COCKPIT,
+        inv.setItem(8, makeControlItem(Material.OAK_DOOR, "exit_cockpit", ControlAction.EXIT_COCKPIT,
                 Component.text("Leave Cockpit", NamedTextColor.RED, TextDecoration.BOLD),
                 List.of(Component.text("Right-click to leave cockpit & restore inventory", NamedTextColor.GRAY))));
 
         inv.setHeldItemSlot(CENTER_COCKPIT_SLOT);
     }
 
-    private ItemStack makeControlItem(Material material, ControlAction action,
+    private ItemStack makeControlItem(Material material, String customModelKey, ControlAction action,
                                       Component displayName, List<Component> lore) {
         ItemStack stack = new ItemStack(material);
+        if (customModelKey != null && !customModelKey.isBlank()) {
+            stack.setData(DataComponentTypes.ITEM_MODEL, Key.key("aircrafts", customModelKey));
+        }
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.displayName(displayName.decoration(TextDecoration.ITALIC, false));
             meta.lore(lore.stream().map(c -> c.decoration(TextDecoration.ITALIC, false)).toList());
             meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES, ItemFlag.HIDE_ENCHANTS);
-            if (action == ControlAction.COCKPIT_MENU) {
-                meta.setEnchantmentGlintOverride(true);
-            }
             meta.getPersistentDataContainer().set(controlKey, PersistentDataType.STRING, action.name());
             stack.setItemMeta(meta);
         }

@@ -30,6 +30,57 @@ public final class RunwayAnalyzer {
     private RunwayAnalyzer() {}
 
     /**
+     * Returns true if {@code mat} is a small/thin decorative or ground-cover block (snow layer,
+     * wool/moss carpet, pressure plate, rail, petals, etc.) that should never impede, stop,
+     * or crash a heavy Boeing 787 aircraft.
+     */
+    public static boolean isSmallPassableMaterial(Material mat) {
+        if (mat == null || mat.isAir()) return true;
+        return isSmallPassableMaterialName(mat.name());
+    }
+
+    public static boolean isSmallPassableMaterialName(String name) {
+        if (name == null || name.isBlank() || name.equals("AIR") || name.equals("CAVE_AIR") || name.equals("VOID_AIR")) {
+            return true;
+        }
+        if (name.equals("SNOW") || name.equals("MOSS_CARPET") || name.equals("PALE_MOSS_CARPET")
+                || name.equals("LILY_PAD") || name.equals("REDSTONE_WIRE")
+                || name.equals("REPEATER") || name.equals("COMPARATOR")
+                || name.equals("SCULK_VEIN") || name.equals("GLOW_LICHEN")) {
+            return true;
+        }
+        return name.equals("RAIL")
+                || name.endsWith("_CARPET")
+                || name.endsWith("_PRESSURE_PLATE")
+                || name.endsWith("_RAIL")
+                || name.endsWith("_BUTTON")
+                || name.endsWith("_PETALS")
+                || name.contains("LEAF_LITTER")
+                || name.contains("WILDFLOWERS");
+    }
+
+    /**
+     * Returns true if {@code block} is passable or a small/thin ground-cover block (height &le; 0.38)
+     * such as snow layers, carpets, grass, rails, or pressure plates, so aircraft glide right over them.
+     */
+    public static boolean isEffectivelyPassable(Block block) {
+        if (block == null) return true;
+        if (block.isLiquid()) return false;
+        if (block.isPassable()) return true;
+        Material type = block.getType();
+        if (isSmallPassableMaterial(type)) {
+            // Allow full-height 8-layer snow blocks to still count as solid, while snow layers 1-3 & carpets pass cleanly
+            if (type == Material.SNOW) {
+                BoundingBox box = block.getBoundingBox();
+                return box.getHeight() <= 0.51;
+            }
+            return true;
+        }
+        BoundingBox box = block.getBoundingBox();
+        return box.getHeight() > 0.0 && box.getHeight() <= 0.38;
+    }
+
+    /**
      * Checks the ground directly beneath a location to determine exact surface Y
      * and whether it is a valid solid runway surface.
      */
@@ -52,14 +103,14 @@ public final class RunwayAnalyzer {
             return new SurfaceCheck(false, feetY, feetBlock.getType(), "Rough surface: " + feetBlock.getType().name());
         }
 
-        // Look down up to 2 blocks for the supporting solid surface
+        // Look down up to 2 blocks for the supporting solid surface (ignoring thin snow/carpets on top)
         for (int dy = 0; dy <= 2; dy++) {
             Block b = world.getBlockAt(bx, (int) Math.floor(feetY - 0.05) - dy, bz);
             Material type = b.getType();
             if (b.isLiquid()) {
                 return new SurfaceCheck(false, b.getY() + 1.0, type, "Water/Lava");
             }
-            if (b.isPassable()) {
+            if (isEffectivelyPassable(b)) {
                 continue;
             }
             if (config.isInvalidRunwayBlock(type)) {
@@ -97,10 +148,10 @@ public final class RunwayAnalyzer {
             int bz = (int) Math.floor(z);
             int baseY = (int) Math.floor(runwayY);
 
-            // Check clearance at body and head height (runwayY + 0.3 and runwayY + 1.3)
+            // Check clearance at body and head height (ignoring snow layers, carpets & small blocks)
             Block lowerAir = world.getBlockAt(bx, (int) Math.floor(runwayY + 0.35), bz);
             Block upperAir = world.getBlockAt(bx, (int) Math.floor(runwayY + 1.35), bz);
-            if (!lowerAir.isPassable() || !upperAir.isPassable()) {
+            if (!isEffectivelyPassable(lowerAir) || !isEffectivelyPassable(upperAir)) {
                 return new AheadScanResult(false, clearCount, "OBSTACLE " + step + "m AHEAD");
             }
 
@@ -108,7 +159,7 @@ public final class RunwayAnalyzer {
             boolean foundFlatGround = false;
             for (int dy = 1; dy >= -2; dy--) {
                 Block support = world.getBlockAt(bx, baseY + dy, bz);
-                if (support.isPassable() && !support.isLiquid()) {
+                if (isEffectivelyPassable(support)) {
                     continue;
                 }
                 if (support.isLiquid() || config.isInvalidRunwayBlock(support.getType())) {
@@ -143,7 +194,7 @@ public final class RunwayAnalyzer {
             int bz = (int) Math.floor(loc.getZ() + dir.getZ() * dist);
             Block torso = world.getBlockAt(bx, (int) Math.floor(loc.getY() + 0.5), bz);
             Block head = world.getBlockAt(bx, (int) Math.floor(loc.getY() + 1.4), bz);
-            if (!torso.isPassable() || !head.isPassable()) {
+            if (!isEffectivelyPassable(torso) || !isEffectivelyPassable(head)) {
                 return true;
             }
         }
@@ -169,10 +220,10 @@ public final class RunwayAnalyzer {
             int bz = (int) Math.floor(loc.getZ() + dirZ * dist);
             if (!world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
 
-            // Check mid-body & upper-body height so flying over flat ground does NOT trigger false positives
+            // Check mid-body & upper-body height so flying over flat ground, snow, or carpets does NOT trigger false positives
             Block mid = world.getBlockAt(bx, (int) Math.floor(loc.getY() + 0.45), bz);
             Block upper = world.getBlockAt(bx, (int) Math.floor(loc.getY() + 1.15), bz);
-            if ((!mid.isPassable() && !mid.isLiquid()) || (!upper.isPassable() && !upper.isLiquid())) {
+            if ((!isEffectivelyPassable(mid) && !mid.isLiquid()) || (!isEffectivelyPassable(upper) && !upper.isLiquid())) {
                 return true;
             }
         }
@@ -190,7 +241,7 @@ public final class RunwayAnalyzer {
             int bx = (int) Math.floor(loc.getX() + off[0]);
             int bz = (int) Math.floor(loc.getZ() + off[1]);
             Block mid = world.getBlockAt(bx, (int) Math.floor(loc.getY() + 0.5), bz);
-            if (!mid.isPassable() && !mid.isLiquid()) {
+            if (!isEffectivelyPassable(mid) && !mid.isLiquid()) {
                 return true;
             }
         }
@@ -456,7 +507,7 @@ public final class RunwayAnalyzer {
         if (type == Material.WATER || type == Material.BUBBLE_COLUMN) {
             return GpwsHazardType.WATER;
         }
-        if (!block.isPassable() && !block.isLiquid()) {
+        if (!isEffectivelyPassable(block) && !block.isLiquid()) {
             return GpwsHazardType.TERRAIN;
         }
         return GpwsHazardType.NONE;

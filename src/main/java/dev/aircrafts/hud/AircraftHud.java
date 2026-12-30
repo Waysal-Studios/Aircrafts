@@ -115,12 +115,20 @@ public final class AircraftHud {
 
         return Component.text("✈ " + ac.getCallsign() + " ", NamedTextColor.AQUA, TextDecoration.BOLD)
                 .append(Component.text("[" + phaseLabel + "] ", phaseColor, TextDecoration.BOLD))
-                .append(Component.text(String.format("%.0f %s | Y%.0f | THR %.0f%% | FUEL %d | PAX %d/%d",
-                        spd, unit, alt, ac.getThrottlePercent(), ac.getFuelCount(),
-                        ac.getPassengerCount(), AircraftSeatLayout.PASSENGER_SEAT_COUNT), NamedTextColor.WHITE))
+                .append(Component.text(String.format("%.0f %s", spd, unit),
+                        ac.isStallWarning() || ac.isOverspeedWarning() ? HudTheme.COL_ALERT : HudTheme.COL_SPEED, TextDecoration.BOLD))
+                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(String.format("Y%.0f", alt), HudTheme.COL_ALTITUDE, TextDecoration.BOLD))
+                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(String.format("THR %.0f%%", ac.getThrottlePercent()), HudTheme.COL_ENGINE, TextDecoration.BOLD))
+                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(String.format("FUEL %,d", ac.getFuelCount()),
+                        ac.getFuelCount() > 100 ? HudTheme.COL_FUEL : HudTheme.COL_ALERT, TextDecoration.BOLD))
+                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                .append(Component.text("PAX " + ac.getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT, HudTheme.COL_CABIN))
                 .append(Component.text(tail.toString(),
-                        (ac.isStallWarning() || ac.isOverspeedWarning() || runwayWarning != null)
-                                ? NamedTextColor.RED : NamedTextColor.YELLOW));
+                        (ac.isStallWarning() || ac.isOverspeedWarning() || runwayWarning != null || ac.countActiveSystemErrors() > 0)
+                                ? HudTheme.COL_ALERT : HudTheme.COL_TAXI, TextDecoration.BOLD));
     }
 
     private static Component buildPassengerHud(Boeing787Aircraft ac, AircraftsConfig config,

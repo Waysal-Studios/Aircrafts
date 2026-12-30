@@ -7,8 +7,10 @@ import dev.aircrafts.flight.RunwayAnalyzer;
 import dev.aircrafts.model.AircraftSeatLayout;
 import dev.aircrafts.model.Boeing787Aircraft;
 import io.papermc.paper.scoreboard.numbers.NumberFormat;
+import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -50,11 +52,13 @@ public final class CockpitScoreboardHud {
         final Objective objective;
         final Team[] teams = new Team[LINE_COUNT];
         final Scoreboard previousBoard;
+        final BossBar flightBar;
 
-        PlayerHudBoard(Scoreboard board, Objective objective, Scoreboard previousBoard) {
+        PlayerHudBoard(Scoreboard board, Objective objective, Scoreboard previousBoard, BossBar flightBar) {
             this.board = board;
             this.objective = objective;
             this.previousBoard = previousBoard;
+            this.flightBar = flightBar;
         }
     }
 
@@ -106,12 +110,10 @@ public final class CockpitScoreboardHud {
         double rollDeg = ac.getRoll();
         String phaseLabel = AircraftHud.formatPhaseLabel(ac);
         boolean gpwsDanger = gpwsThreat != null && gpwsThreat.isDanger();
+        double fuelSec = estimateFuelSeconds(ac, config);
+        double thrRatio = Math.max(0.0, Math.min(1.0, ac.getThrottlePercent() / 100.0));
+        double fuelRatio = Math.max(0.0, Math.min(1.0, ac.getFuelCount() / Math.max(1.0, (double) config.getFuelMaxCapacity())));
 
-        Component title = gpwsDanger
-                ? Component.text("⚠ PULL UP! PULL UP! ⚠", NamedTextColor.RED, TextDecoration.BOLD)
-                : Component.text("✈ BOEING 787 HUD", NamedTextColor.AQUA, TextDecoration.BOLD);
-
-        // Pre-build shared lines
         NamedTextColor phaseColor = switch (ac.getPhase()) {
             case TAKEOFF_ROLL, ROTATING -> NamedTextColor.GREEN;
             case LANDING_ROLL, TAXIING -> NamedTextColor.GOLD;
@@ -119,114 +121,158 @@ public final class CockpitScoreboardHud {
             case PARKED -> NamedTextColor.GRAY;
         };
 
-        Component line0 = Component.text("Flight: ", NamedTextColor.GRAY)
-                .append(Component.text(ac.getCallsign() + " ", NamedTextColor.WHITE, TextDecoration.BOLD))
-                .append(Component.text("[" + phaseLabel + "]", phaseColor, TextDecoration.BOLD));
-
-        Component speedLine = Component.text("Speed: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("%.0f %s", spd, unit),
-                        ac.isStallWarning() || ac.isOverspeedWarning() ? NamedTextColor.RED : NamedTextColor.GREEN, TextDecoration.BOLD));
-        if (ac.isStallWarning()) {
-            speedLine = speedLine.append(Component.text(" STALL!", NamedTextColor.RED, TextDecoration.BOLD));
-        } else if (ac.isOverspeedWarning()) {
-            speedLine = speedLine.append(Component.text(" OVERSPD!", NamedTextColor.RED, TextDecoration.BOLD));
-        }
-
-        Component altLine = Component.text("Alt: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("Y%.0f", alt), NamedTextColor.WHITE, TextDecoration.BOLD))
-                .append(Component.text(" │ AGL ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(agl >= 511.5 ? ">512m" : String.format("%.0fm", agl),
-                        agl < 20.0 && ac.getPhase() == FlightPhase.AIRBORNE ? NamedTextColor.GOLD : NamedTextColor.AQUA));
-
-        NamedTextColor vsColor = Math.abs(vsBps) < 0.4 ? NamedTextColor.GRAY : (vsBps > 0 ? NamedTextColor.GREEN : NamedTextColor.YELLOW);
-        Component vsLine = Component.text("V/S: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("%+.1f m/s", vsBps), vsColor, TextDecoration.BOLD));
-
-        Component hdgLine = Component.text("HDG: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("%03.0f° (%s)", compassDeg == 0.0 ? 360.0 : compassDeg, cardinal),
-                        NamedTextColor.WHITE, TextDecoration.BOLD));
-
-        Component attLine = Component.text("Attitude: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("P %+.0f°", pitchDeg), NamedTextColor.YELLOW))
-                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(String.format("R %+.0f°", rollDeg), NamedTextColor.AQUA));
-
-        double thrRatio = Math.max(0.0, Math.min(1.0, ac.getThrottlePercent() / 100.0));
-        Component thrLine = Component.text("Eng: ", NamedTextColor.GRAY)
-                .append(formatHudEngineBadge("L", ac.getLeftEngineState(), ac.isLeftEngineOnFire(), ac.getLeftEngineN1()))
-                .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
-                .append(formatHudEngineBadge("R", ac.getRightEngineState(), ac.isRightEngineOnFire(), ac.getRightEngineN1()))
-                .append(Component.text(String.format(" %.0f%%", ac.getThrottlePercent()), NamedTextColor.YELLOW));
-
-        Component gearComp = switch (ac.getGearState()) {
-            case DOWN -> Component.text(ac.isLandingGearBroken() ? "JAM-DN" : "DN",
-                    ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.GREEN, TextDecoration.BOLD);
-            case UP -> Component.text(ac.isLandingGearBroken() ? "JAM-UP" : "UP",
-                    ac.isLandingGearBroken() ? NamedTextColor.RED : NamedTextColor.AQUA, TextDecoration.BOLD);
-            case DEPLOYING, RETRACTING -> Component.text("MOV", NamedTextColor.YELLOW, TextDecoration.BOLD);
-        };
-        Component sysLine = Component.text("Gear: ", NamedTextColor.GRAY)
-                .append(gearComp)
-                .append(Component.text(" │ Brk: ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(ac.isAirbrakeActive() ? "ON" : "OFF",
-                        ac.isAirbrakeActive() ? NamedTextColor.GOLD : NamedTextColor.GRAY))
-                .append(Component.text(" │ AP: ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(ac.isAutopilotBroken() ? "ERR" : (ac.isAutopilotEnabled() ? "ON" : "OFF"),
-                        ac.isAutopilotBroken() ? NamedTextColor.RED : (ac.isAutopilotEnabled() ? NamedTextColor.GREEN : NamedTextColor.RED), TextDecoration.BOLD));
-
-        double fuelSec = estimateFuelSeconds(ac, config);
-        NamedTextColor fuelColor = ac.getFuelCount() > 100 ? NamedTextColor.GREEN
-                : (ac.getFuelCount() > 0 ? NamedTextColor.YELLOW : NamedTextColor.RED);
-        Component fuelLine = Component.text("Fuel: ", NamedTextColor.GRAY)
-                .append(Component.text(String.format("%,d", ac.getFuelCount()), fuelColor, TextDecoration.BOLD))
-                .append(Component.text(" (" + formatEndurance(fuelSec) + ")", NamedTextColor.DARK_GRAY));
-
-        Component destLine = buildDestinationLine(ac);
-        Component progressLine = buildProgressLine(ac, config);
-        Component alertLine = buildAlertLine(ac, agl, runwayWarning, gpwsThreat);
-
         for (Player occ : occupants) {
             if (!occ.isOnline()) continue;
             if (!isHudEnabledFor(occ.getUniqueId())) {
                 hideFor(occ);
                 continue;
             }
+            boolean cf = HudTheme.useCustomFont(occ);
+
+            Component title = gpwsDanger
+                    ? HudTheme.icon(cf, HudTheme.GLYPH_WARNING, "⚠", HudTheme.COL_ALERT)
+                            .append(Component.text("PULL UP! PULL UP!", NamedTextColor.RED, TextDecoration.BOLD))
+                    : HudTheme.icon(cf, HudTheme.GLYPH_787_BADGE, "✈", NamedTextColor.AQUA)
+                            .append(Component.text("BOEING 787 HUD", NamedTextColor.AQUA, TextDecoration.BOLD));
+
+            Component line0 = Component.text("Flight ", NamedTextColor.AQUA)
+                    .append(Component.text(ac.getCallsign() + " ", NamedTextColor.WHITE, TextDecoration.BOLD))
+                    .append(Component.text("[" + phaseLabel + "]", phaseColor, TextDecoration.BOLD));
+
+            TextColor spdValColor = (ac.isStallWarning() || ac.isOverspeedWarning()) ? HudTheme.COL_ALERT : HudTheme.COL_SPEED;
+            Component speedLine = HudTheme.icon(cf, HudTheme.GLYPH_SPEED, "»", HudTheme.COL_SPEED)
+                    .append(Component.text("SPD ", HudTheme.COL_SPEED))
+                    .append(Component.text(String.format("%.0f %s", spd, unit), spdValColor, TextDecoration.BOLD));
+            if (ac.isStallWarning()) {
+                speedLine = speedLine.append(Component.text(" STALL!", HudTheme.COL_ALERT, TextDecoration.BOLD));
+            } else if (ac.isOverspeedWarning()) {
+                speedLine = speedLine.append(Component.text(" OVRSPD!", HudTheme.COL_ALERT, TextDecoration.BOLD));
+            }
+
+            Component altLine = HudTheme.icon(cf, HudTheme.GLYPH_ALTITUDE, "▲", HudTheme.COL_ALTITUDE)
+                    .append(Component.text("ALT ", HudTheme.COL_ALTITUDE))
+                    .append(Component.text(String.format("Y%.0f", alt), NamedTextColor.WHITE, TextDecoration.BOLD))
+                    .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                    .append(Component.text("AGL ", HudTheme.COL_ALTITUDE))
+                    .append(Component.text(agl >= 511.5 ? ">512m" : String.format("%.0fm", agl),
+                            agl < 20.0 && ac.getPhase() == FlightPhase.AIRBORNE ? HudTheme.COL_ALERT : HudTheme.COL_ALTITUDE, TextDecoration.BOLD));
+
+            TextColor vsColor = Math.abs(vsBps) < 0.4 ? NamedTextColor.GRAY
+                    : (vsBps > 0 ? HudTheme.COL_VS_CLIMB : HudTheme.COL_VS_DESC);
+            Component vsLine = Component.text("V/S ", vsColor)
+                    .append(Component.text(String.format("%+.1f m/s", vsBps), vsColor, TextDecoration.BOLD));
+
+            Component hdgLine = HudTheme.icon(cf, HudTheme.GLYPH_COMPASS, "◎", HudTheme.COL_HEADING)
+                    .append(Component.text("HDG ", HudTheme.COL_HEADING))
+                    .append(Component.text(String.format("%03.0f° (%s)", compassDeg == 0.0 ? 360.0 : compassDeg, cardinal),
+                            HudTheme.COL_HEADING, TextDecoration.BOLD));
+
+            Component attLine = Component.text("ATT ", HudTheme.COL_ATTITUDE)
+                    .append(Component.text(String.format("P %+.0f°", pitchDeg), HudTheme.COL_ATTITUDE, TextDecoration.BOLD))
+                    .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                    .append(Component.text(String.format("R %+.0f°", rollDeg), HudTheme.COL_ROUTE, TextDecoration.BOLD));
+
+            Component thrLine = HudTheme.icon(cf, HudTheme.GLYPH_ENGINE, "⚙", HudTheme.COL_ENGINE)
+                    .append(Component.text("ENG ", HudTheme.COL_ENGINE))
+                    .append(formatHudEngineBadge("L", ac.getLeftEngineState(), ac.isLeftEngineOnFire(), ac.getLeftEngineN1()))
+                    .append(Component.text(" ", NamedTextColor.DARK_GRAY))
+                    .append(formatHudEngineBadge("R", ac.getRightEngineState(), ac.isRightEngineOnFire(), ac.getRightEngineN1()))
+                    .append(Component.text(String.format(" %.0f%%", ac.getThrottlePercent()), HudTheme.COL_ATTITUDE, TextDecoration.BOLD));
+
+            Component gearComp = switch (ac.getGearState()) {
+                case DOWN -> Component.text(ac.isLandingGearBroken() ? "JAM-DN" : "DN",
+                        ac.isLandingGearBroken() ? HudTheme.COL_ALERT : HudTheme.COL_GEAR, TextDecoration.BOLD);
+                case UP -> Component.text(ac.isLandingGearBroken() ? "JAM-UP" : "UP",
+                        ac.isLandingGearBroken() ? HudTheme.COL_ALERT : HudTheme.COL_ROUTE, TextDecoration.BOLD);
+                case DEPLOYING, RETRACTING -> Component.text("MOV", HudTheme.COL_ATTITUDE, TextDecoration.BOLD);
+            };
+            Component sysLine = HudTheme.icon(cf, HudTheme.GLYPH_GEAR, "●", HudTheme.COL_GEAR)
+                    .append(Component.text("GEAR ", HudTheme.COL_GEAR))
+                    .append(gearComp)
+                    .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                    .append(Component.text("BRK ", NamedTextColor.GOLD))
+                    .append(Component.text(ac.isAirbrakeActive() ? "ON" : "OFF",
+                            ac.isAirbrakeActive() ? NamedTextColor.GOLD : NamedTextColor.DARK_GRAY, TextDecoration.BOLD))
+                    .append(Component.text(" │ ", NamedTextColor.DARK_GRAY))
+                    .append(Component.text("AP ", HudTheme.COL_ROUTE))
+                    .append(Component.text(ac.isAutopilotBroken() ? "ERR" : (ac.isAutopilotEnabled() ? "ON" : "OFF"),
+                            ac.isAutopilotBroken() ? HudTheme.COL_ALERT : (ac.isAutopilotEnabled() ? HudTheme.COL_GEAR : NamedTextColor.RED), TextDecoration.BOLD));
+
+            TextColor fuelColor = ac.getFuelCount() > 100 ? HudTheme.COL_FUEL
+                    : (ac.getFuelCount() > 0 ? HudTheme.COL_ATTITUDE : HudTheme.COL_ALERT);
+            Component fuelLine = HudTheme.icon(cf, HudTheme.GLYPH_FUEL, "⛽", HudTheme.COL_FUEL)
+                    .append(Component.text("FUEL ", HudTheme.COL_FUEL))
+                    .append(Component.text(String.format("%,d", ac.getFuelCount()), fuelColor, TextDecoration.BOLD))
+                    .append(Component.text(" (" + formatEndurance(fuelSec) + ")", NamedTextColor.GRAY));
+
             boolean isPilot = ac.isPilot(occ);
             Player pilot = ac.getPilot();
             Component cabinLine = isPilot
-                    ? Component.text("Cabin: ", NamedTextColor.GRAY)
-                            .append(Component.text("PAX " + ac.getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT, NamedTextColor.WHITE))
-                    : Component.text("Pilot: ", NamedTextColor.GRAY)
-                            .append(Component.text(pilot != null ? pilot.getName() : "None", NamedTextColor.AQUA))
-                            .append(Component.text(" (" + ac.getPassengerCount() + "/10)", NamedTextColor.DARK_GRAY));
+                    ? Component.text("CABIN ", HudTheme.COL_CABIN)
+                            .append(Component.text("PAX " + ac.getPassengerCount() + "/" + AircraftSeatLayout.PASSENGER_SEAT_COUNT,
+                                    NamedTextColor.WHITE, TextDecoration.BOLD))
+                    : Component.text("PILOT ", HudTheme.COL_CABIN)
+                            .append(Component.text(pilot != null ? pilot.getName() : "None", HudTheme.COL_ROUTE, TextDecoration.BOLD))
+                            .append(Component.text(" (" + ac.getPassengerCount() + "/10)", NamedTextColor.GRAY));
+
+            Component destLine = buildDestinationLine(ac, cf);
+            Component progressLine = buildProgressLine(ac, config);
+            Component alertLine = buildAlertLine(ac, agl, runwayWarning, gpwsThreat, cf);
 
             Component[] lines = {
                     line0, speedLine, altLine, vsLine, hdgLine, attLine,
                     thrLine, sysLine, fuelLine, cabinLine, destLine, progressLine, alertLine
             };
-            renderForPlayer(occ, title, lines);
+
+            // Themed top Flight Bar (BossBar) with color-coded live instruments & custom progress bar segments
+            Component barTitle = gpwsDanger
+                    ? HudTheme.icon(cf, HudTheme.GLYPH_WARNING, "⚠", HudTheme.COL_ALERT)
+                            .append(Component.text("TERRAIN! PULL UP! ", NamedTextColor.RED, TextDecoration.BOLD))
+                            .append(Component.text(String.format("%.0f %s │ ALT Y%.0f", spd, unit, alt), HudTheme.COL_ATTITUDE))
+                    : HudTheme.icon(cf, HudTheme.GLYPH_787_BADGE, "✈", NamedTextColor.AQUA)
+                            .append(Component.text(ac.getCallsign() + " ", NamedTextColor.WHITE, TextDecoration.BOLD))
+                            .append(Component.text("[" + phaseLabel + "] ", phaseColor, TextDecoration.BOLD))
+                            .append(HudTheme.icon(cf, HudTheme.GLYPH_SPEED, "", HudTheme.COL_SPEED))
+                            .append(Component.text(String.format("%.0f%s ", spd, unit), HudTheme.COL_SPEED, TextDecoration.BOLD))
+                            .append(HudTheme.icon(cf, HudTheme.GLYPH_ALTITUDE, "", HudTheme.COL_ALTITUDE))
+                            .append(Component.text(String.format("Y%.0f ", alt), HudTheme.COL_ALTITUDE, TextDecoration.BOLD))
+                            .append(Component.text("THR ", HudTheme.COL_ENGINE))
+                            .append(HudTheme.progressBar(cf, thrRatio, 6, HudTheme.GLYPH_BAR_GREEN, HudTheme.COL_GEAR))
+                            .append(Component.text(" FUEL ", HudTheme.COL_FUEL))
+                            .append(HudTheme.progressBar(cf, fuelRatio, 5, HudTheme.GLYPH_BAR_AMBER, HudTheme.COL_FUEL));
+
+            float barProgress = (float) Math.max(0.0, Math.min(1.0, gpwsDanger ? 1.0 : thrRatio));
+            BossBar.Color barColor = gpwsDanger || ac.countActiveSystemErrors() > 0 ? BossBar.Color.RED
+                    : (ac.isAutopilotEnabled() ? BossBar.Color.BLUE
+                    : (ac.getPhase() == FlightPhase.TAKEOFF_ROLL ? BossBar.Color.GREEN : BossBar.Color.YELLOW));
+
+            renderForPlayer(occ, title, lines, barTitle, barProgress, barColor);
         }
     }
 
-    private static Component buildDestinationLine(Boeing787Aircraft ac) {
+    private static Component buildDestinationLine(Boeing787Aircraft ac, boolean cf) {
         if (ac.getPhase() == FlightPhase.TAXIING && ac.isTaxiTargetSet()) {
             String lbl = ac.getTaxiTargetLabel() != null ? ac.getTaxiTargetLabel() : "Runway Block";
-            if (lbl.length() > 24) lbl = lbl.substring(0, 23) + "…";
-            return Component.text("Taxi: ", NamedTextColor.GRAY)
-                    .append(Component.text(lbl, NamedTextColor.GOLD));
+            if (lbl.length() > 22) lbl = lbl.substring(0, 21) + "…";
+            return HudTheme.icon(cf, HudTheme.GLYPH_AIRPORT, "⇄", HudTheme.COL_TAXI)
+                    .append(Component.text("TAXI ", HudTheme.COL_TAXI))
+                    .append(Component.text(lbl, HudTheme.COL_TAXI, TextDecoration.BOLD));
         }
         if (ac.isAutopilotTargetSet()) {
             if (ac.getDestinationRunwayName() != null) {
                 String lbl = ac.getDestinationRunwayName() + (ac.isDestinationRunwayReverse() ? " [Rev]" : "");
-                if (lbl.length() > 22) lbl = lbl.substring(0, 21) + "…";
-                return Component.text("Dest: ", NamedTextColor.GRAY)
-                        .append(Component.text(lbl, NamedTextColor.AQUA));
+                if (lbl.length() > 20) lbl = lbl.substring(0, 19) + "…";
+                return HudTheme.icon(cf, HudTheme.GLYPH_AUTOPILOT, "◈", HudTheme.COL_ROUTE)
+                        .append(Component.text("DEST ", HudTheme.COL_ROUTE))
+                        .append(Component.text(lbl, NamedTextColor.WHITE, TextDecoration.BOLD));
             }
-            return Component.text("Dest: ", NamedTextColor.GRAY)
+            return HudTheme.icon(cf, HudTheme.GLYPH_AUTOPILOT, "◈", HudTheme.COL_ROUTE)
+                    .append(Component.text("DEST ", HudTheme.COL_ROUTE))
                     .append(Component.text(String.format("%.0f, %.0f, %.0f",
-                            ac.getAutopilotTargetX(), ac.getAutopilotTargetY(), ac.getAutopilotTargetZ()), NamedTextColor.AQUA));
+                            ac.getAutopilotTargetX(), ac.getAutopilotTargetY(), ac.getAutopilotTargetZ()), NamedTextColor.WHITE, TextDecoration.BOLD));
         }
-        return Component.text("Dest: ", NamedTextColor.GRAY)
+        return HudTheme.icon(cf, HudTheme.GLYPH_AUTOPILOT, "◈", NamedTextColor.DARK_GRAY)
+                .append(Component.text("DEST ", NamedTextColor.GRAY))
                 .append(Component.text("Manual Flight", NamedTextColor.DARK_GRAY));
     }
 
@@ -275,56 +321,58 @@ public final class CockpitScoreboardHud {
     }
 
     private static Component buildAlertLine(Boeing787Aircraft ac, double agl, String runwayWarning,
-                                            RunwayAnalyzer.GpwsThreat gpwsThreat) {
+                                            RunwayAnalyzer.GpwsThreat gpwsThreat, boolean cf) {
+        Component warnIcon = HudTheme.icon(cf, HudTheme.GLYPH_WARNING, "⚠", HudTheme.COL_ALERT);
         if (gpwsThreat != null && gpwsThreat.isDanger()) {
             String haz = switch (gpwsThreat.hazard()) {
                 case LAVA -> "LAVA";
                 case WATER -> "WATER";
                 default -> "TERRAIN";
             };
-            return Component.text("⚠ " + haz + " PULL UP ", NamedTextColor.RED, TextDecoration.BOLD)
-                    .append(Component.text(String.format("(%.0fm)", gpwsThreat.distanceBlocks()), NamedTextColor.YELLOW));
+            return warnIcon.append(Component.text(haz + " PULL UP ", HudTheme.COL_ALERT, TextDecoration.BOLD))
+                    .append(Component.text(String.format("(%.0fm)", gpwsThreat.distanceBlocks()), HudTheme.COL_ATTITUDE));
         }
         if (ac.isLeftEngineOnFire() || ac.isRightEngineOnFire()) {
             String which = (ac.isLeftEngineOnFire() && ac.isRightEngineOnFire()) ? "BOTH ENG"
                     : (ac.isLeftEngineOnFire() ? "ENG 1" : "ENG 2");
-            return Component.text("⚠ " + which + " FIRE!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text(which + " FIRE!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.getPhase() == FlightPhase.AIRBORNE && !ac.isLandingGearDeployed() && agl <= 45.0 && ac.getVelocityBpt().getY() < -0.04) {
-            return Component.text("⚠ TOO LOW — GEAR!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("TOO LOW — GEAR!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.isLandingGearBroken()) {
-            return Component.text("⚠ GEAR HYD FAULT!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("GEAR HYD FAULT!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.hasEngineFailure()) {
             String which = (ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED
                     && ac.getRightEngineState() == Boeing787Aircraft.EngineState.FAILED) ? "BOTH ENG"
                     : (ac.getLeftEngineState() == Boeing787Aircraft.EngineState.FAILED ? "ENG 1" : "ENG 2");
-            return Component.text("⚠ " + which + " FAILED!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text(which + " FAILED!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.isFuelLeakActive()) {
-            return Component.text("⚠ FUEL LEAK!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("FUEL LEAK!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.isAutopilotBroken()) {
-            return Component.text("⚠ AP FAULT!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("AP FAULT!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (runwayWarning != null && !runwayWarning.isBlank()) {
-            return Component.text("⚠ " + runwayWarning, NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text(runwayWarning, HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.isStallWarning()) {
-            return Component.text("⚠ STALL — NOSE DOWN!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("STALL — NOSE DOWN!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.isOverspeedWarning()) {
-            return Component.text("⚠ OVERSPEED — CUT THR!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("OVERSPEED — CUT THR!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
         if (ac.getFuelCount() <= 0) {
-            return Component.text("⚠ FUEL EMPTY!", NamedTextColor.RED, TextDecoration.BOLD);
+            return warnIcon.append(Component.text("FUEL EMPTY!", HudTheme.COL_ALERT, TextDecoration.BOLD));
         }
-        return Component.text("Status: ", NamedTextColor.GRAY)
-                .append(Component.text("✓ ALL CLEAR", NamedTextColor.GREEN));
+        return Component.text("STATUS ", NamedTextColor.GRAY)
+                .append(Component.text("✓ ALL SYSTEMS OK", HudTheme.COL_GEAR, TextDecoration.BOLD));
     }
 
-    private void renderForPlayer(Player player, Component title, Component[] lines) {
+    private void renderForPlayer(Player player, Component title, Component[] lines,
+                                 Component barTitle, float barProgress, BossBar.Color barColor) {
         UUID id = player.getUniqueId();
         PlayerHudBoard hud = activeBoards.get(id);
         if (hud == null) {
@@ -338,7 +386,8 @@ public final class CockpitScoreboardHud {
                 obj.numberFormat(NumberFormat.blank());
             } catch (Throwable ignored) {
             }
-            hud = new PlayerHudBoard(board, obj, prev);
+            BossBar bar = BossBar.bossBar(barTitle, barProgress, barColor, BossBar.Overlay.NOTCHED_10);
+            hud = new PlayerHudBoard(board, obj, prev, bar);
             for (int i = 0; i < LINE_COUNT; i++) {
                 Team team = board.registerNewTeam("hud_" + i);
                 team.addEntry(LINE_ENTRIES[i]);
@@ -347,6 +396,7 @@ public final class CockpitScoreboardHud {
             }
             activeBoards.put(id, hud);
             player.setScoreboard(board);
+            player.showBossBar(bar);
         }
 
         hud.objective.displayName(title);
@@ -356,16 +406,20 @@ public final class CockpitScoreboardHud {
         if (player.getScoreboard() != hud.board) {
             player.setScoreboard(hud.board);
         }
+        hud.flightBar.name(barTitle);
+        hud.flightBar.progress(barProgress);
+        hud.flightBar.color(barColor);
     }
 
     /**
-     * Hides the Cockpit HUD for a player and restores their previous scoreboard cleanly.
+     * Hides the Cockpit HUD and flight telemetry BossBar for a player and restores their previous scoreboard cleanly.
      */
     public void hideFor(Player player) {
         if (player == null) return;
         PlayerHudBoard hud = activeBoards.remove(player.getUniqueId());
         if (hud == null) return;
         if (player.isOnline()) {
+            player.hideBossBar(hud.flightBar);
             ScoreboardManager mgr = Bukkit.getScoreboardManager();
             Scoreboard restore = hud.previousBoard != null ? hud.previousBoard
                     : (mgr != null ? mgr.getMainScoreboard() : null);

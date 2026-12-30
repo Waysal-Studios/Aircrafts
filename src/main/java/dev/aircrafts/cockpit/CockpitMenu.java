@@ -1,11 +1,14 @@
 package dev.aircrafts.cockpit;
 
 import dev.aircrafts.AircraftsPlugin;
+import dev.aircrafts.airport.AirportBuilder;
+import dev.aircrafts.airport.AirportLayout;
 import dev.aircrafts.config.AircraftsConfig;
 import dev.aircrafts.flight.AircraftManager;
 import dev.aircrafts.flight.FlightMath;
 import dev.aircrafts.fuel.OilFuelManager;
 import dev.aircrafts.hud.AircraftHud;
+import dev.aircrafts.hud.HudTheme;
 import dev.aircrafts.integration.AircraftResourcePackInstaller;
 import dev.aircrafts.model.AircraftSeatLayout;
 import dev.aircrafts.model.Boeing787Aircraft;
@@ -56,12 +59,14 @@ public final class CockpitMenu {
     private final OilFuelManager oilFuelManager;
     private final RunwayRegistry runwayRegistry;
     private final RunwayBuilder runwayBuilder;
+    private final AirportBuilder airportBuilder;
     private final AircraftResourcePackInstaller resourcePackInstaller;
 
     public CockpitMenu(AircraftsPlugin plugin, AircraftManager aircraftManager,
                        PilotInventoryManager pilotInventoryManager,
                        OilFuelManager oilFuelManager,
                        RunwayRegistry runwayRegistry, RunwayBuilder runwayBuilder,
+                       AirportBuilder airportBuilder,
                        AircraftResourcePackInstaller resourcePackInstaller) {
         this.plugin = plugin;
         this.aircraftManager = aircraftManager;
@@ -69,6 +74,7 @@ public final class CockpitMenu {
         this.oilFuelManager = oilFuelManager;
         this.runwayRegistry = runwayRegistry;
         this.runwayBuilder = runwayBuilder;
+        this.airportBuilder = airportBuilder;
         this.resourcePackInstaller = resourcePackInstaller;
     }
 
@@ -265,8 +271,8 @@ public final class CockpitMenu {
         }
 
         actions.add(button(
-                Component.text("Runways & Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD),
-                Component.text("Get Start/End blocks, manage saved runways, or build/undo 2.5km runway", NamedTextColor.GRAY),
+                Component.text("Runways & Airports", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD),
+                Component.text("Build 3-runway 4km International Airport (BlueMap Preview + Undo/Redo) or manage runways", NamedTextColor.GRAY),
                 150,
                 this::openRunwaysHubDialog
         ));
@@ -296,8 +302,12 @@ public final class CockpitMenu {
             ));
         }
 
+        boolean cf = HudTheme.useCustomFont(player);
+        Component cockpitTitle = HudTheme.icon(cf, HudTheme.GLYPH_787_BADGE, "✈", NamedTextColor.AQUA)
+                .append(Component.text("Boeing 787 Glass Cockpit", NamedTextColor.AQUA, TextDecoration.BOLD));
+
         Dialog dialog = Dialog.create(b -> b.empty()
-                .base(DialogBase.builder(Component.text("Boeing 787 Glass Cockpit", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .base(DialogBase.builder(cockpitTitle)
                         .body(body)
                         .canCloseWithEscape(true)
                         .build())
@@ -1102,23 +1112,31 @@ public final class CockpitMenu {
 
     public void openRunwaysHubDialog(Player player) {
         List<ActionButton> actions = new ArrayList<>();
+        AirportLayout pending = airportBuilder.getPendingPreview(player.getUniqueId());
+        actions.add(button(
+                Component.text(pending != null ? "Airport Preview Ready (" + pending.getAirportName() + ")" : "Build Full Airport (3x 4km Runways)",
+                        NamedTextColor.AQUA, TextDecoration.BOLD),
+                Component.text("Preview on BlueMap, choose clearing mountains above, build 3x 4km runways + Terminal + ATC Tower + Hangars, Undo/Redo", NamedTextColor.GRAY),
+                220,
+                this::openAirportBuilderDialog
+        ));
         actions.add(button(
                 Component.text("Get Runway Start/End Blocks", NamedTextColor.GREEN, TextDecoration.BOLD),
                 Component.text("Receive named Start & End marker blocks", NamedTextColor.GRAY),
-                200,
+                220,
                 this::openGetRunwayBlocksDialog
         ));
         actions.add(button(
                 Component.text("Build 2.5km Straight Runway", NamedTextColor.GOLD, TextDecoration.BOLD),
                 Component.text("Generate a realistic 2500x35 widebody ICAO runway ahead of you", NamedTextColor.GRAY),
-                200,
+                220,
                 this::openBuildRunwayDialog
         ));
         int undoCount = runwayBuilder.getUndoCount(player.getUniqueId());
         actions.add(button(
                 Component.text("Undo Runway Build" + (undoCount > 0 ? " (" + undoCount + ")" : ""), NamedTextColor.YELLOW, TextDecoration.BOLD),
                 Component.text("Unbuild last runway and restore all affected terrain & blocks", NamedTextColor.GRAY),
-                200,
+                220,
                 p -> {
                     if (!p.hasPermission("aircrafts.runway.build")) {
                         p.sendMessage(Component.text("[Runway Undo] No permission (aircrafts.runway.build).", NamedTextColor.RED));
@@ -1130,15 +1148,169 @@ public final class CockpitMenu {
         actions.add(button(
                 Component.text("Cancel Runway Build", NamedTextColor.RED),
                 null,
-                200,
+                220,
                 runwayBuilder::cancelBuild
         ));
         actions.add(backButton("Back to Cockpit", this::openCockpit));
 
+        boolean cf = HudTheme.useCustomFont(player);
+        Component title = HudTheme.icon(cf, HudTheme.GLYPH_AIRPORT, "✈", NamedTextColor.LIGHT_PURPLE)
+                .append(Component.text("Airports, Runways & Marker Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD));
+
         Dialog dialog = Dialog.create(b -> b.empty()
-                .base(DialogBase.builder(Component.text("Runways & Marker Blocks", NamedTextColor.LIGHT_PURPLE, TextDecoration.BOLD))
+                .base(DialogBase.builder(title)
                         .body(List.of(DialogBody.plainMessage(
                                 Component.text("Saved Runways: " + runwayRegistry.getAllRunways().size(), NamedTextColor.WHITE))))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openAirportBuilderDialog(Player player) {
+        if (airportBuilder.getPendingPreview(player.getUniqueId()) != null) {
+            openAirportConfirmDialog(player);
+            return;
+        }
+        openAirportSetupDialog(player);
+    }
+
+    public void openAirportSetupDialog(Player player) {
+        List<SingleOptionDialogInput.OptionEntry> clearOptions = List.of(
+                SingleOptionDialogInput.OptionEntry.create("YES", Component.text("YES — Clear Mountains/Blocks Above"), true),
+                SingleOptionDialogInput.OptionEntry.create("NO", Component.text("NO — Standard Clearance Only"), false)
+        );
+
+        ActionButton previewBtn = ActionButton.builder(Component.text("Show BlueMap Preview", NamedTextColor.AQUA, TextDecoration.BOLD))
+                .width(200)
+                .action(DialogAction.customClick((view, audience) -> {
+                    if (audience instanceof Player p) {
+                        String name = view.getText("airport_name");
+                        String clearOpt = view.getText("clear_above");
+                        boolean clearAbove = !"NO".equalsIgnoreCase(clearOpt);
+                        Bukkit.getScheduler().runTask(plugin, () -> {
+                            if (!p.hasPermission("aircrafts.runway.build")) {
+                                p.sendMessage(Component.text("[Airport] No permission (aircrafts.runway.build).", NamedTextColor.RED));
+                                return;
+                            }
+                            AirportLayout layout = airportBuilder.previewAirport(p, name, clearAbove);
+                            if (layout != null) {
+                                openAirportConfirmDialog(p);
+                            }
+                        });
+                    }
+                }, callbackOptions()))
+                .build();
+
+        int undoCount = airportBuilder.getUndoCount(player.getUniqueId());
+        int redoCount = airportBuilder.getRedoCount(player.getUniqueId());
+
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(previewBtn);
+        if (undoCount > 0) {
+            actions.add(button(
+                    Component.text("Undo Last Airport (" + undoCount + ")", NamedTextColor.GOLD, TextDecoration.BOLD),
+                    Component.text("Restore every original block (including cleared mountains) & unregister its 3 runways", NamedTextColor.GRAY),
+                    200,
+                    p -> airportBuilder.undoLastAirport(p)
+            ));
+        }
+        if (redoCount > 0) {
+            actions.add(button(
+                    Component.text("Redo Airport (" + redoCount + ")", NamedTextColor.GREEN, TextDecoration.BOLD),
+                    Component.text("Re-apply the undone airport & re-register all 3 runways", NamedTextColor.GRAY),
+                    200,
+                    p -> airportBuilder.redoLastAirport(p)
+            ));
+        }
+        if (airportBuilder.hasActiveJob(player.getUniqueId())) {
+            actions.add(button(
+                    Component.text("Cancel Active Airport Build", NamedTextColor.RED, TextDecoration.BOLD),
+                    null,
+                    200,
+                    p -> airportBuilder.cancelActiveOrPreview(p)
+            ));
+        }
+        actions.add(backButton("Back to Runways", this::openRunwaysHubDialog));
+
+        boolean cf = HudTheme.useCustomFont(player);
+        Component title = HudTheme.icon(cf, HudTheme.GLYPH_AIRPORT, "✈", NamedTextColor.AQUA)
+                .append(Component.text("International Airport Builder (3x 4km)", NamedTextColor.AQUA, TextDecoration.BOLD));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(title)
+                        .body(List.of(
+                                DialogBody.plainMessage(Component.text("Designs a complete International Airport: 3x 4,000m runways (2 parallel + 1 crosswind), Grand Terminal + 6 Jetbridges, 48m ATC Tower, 2 Hangars, Apron, Taxiways, Fuel Farm & Fire Station.", NamedTextColor.WHITE)),
+                                DialogBody.plainMessage(Component.text("Step 1: Preview footprint on BlueMap (works even when live aircraft tracking is OFF). Step 2: Confirm to build!", NamedTextColor.YELLOW))
+                        ))
+                        .inputs(List.of(
+                                DialogInput.text("airport_name", Component.text("Airport Name (used to auto-register 3 runways)", NamedTextColor.WHITE))
+                                        .initial("Intl Airport").build(),
+                                DialogInput.singleOption("clear_above", Component.text("Remove Overhead / Mountain Blocks?", NamedTextColor.WHITE), clearOptions).build()
+                        ))
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
+
+        player.showDialog(dialog);
+    }
+
+    public void openAirportConfirmDialog(Player player) {
+        AirportLayout layout = airportBuilder.getPendingPreview(player.getUniqueId());
+        if (layout == null) {
+            openAirportSetupDialog(player);
+            return;
+        }
+        boolean bmLive = plugin.getBlueMapBridge() != null && plugin.getBlueMapBridge().isBlueMapAvailable();
+
+        List<DialogBody> body = new ArrayList<>();
+        body.add(DialogBody.plainMessage(
+                Component.text("Airport: ", NamedTextColor.GRAY)
+                        .append(Component.text(layout.getAirportName(), NamedTextColor.GOLD, TextDecoration.BOLD))
+                        .append(Component.text(" │ Heading: " + layout.getHeading().name() + " │ Y=" + layout.getDeckY(), NamedTextColor.AQUA))
+        ));
+        body.add(DialogBody.plainMessage(
+                Component.text("Clear Mountains / Overhead Blocks: ", NamedTextColor.GRAY)
+                        .append(Component.text(layout.isClearAbove() ? "YES (Carves overhead terrain)" : "NO (Standard clearance)",
+                                layout.isClearAbove() ? NamedTextColor.GREEN : NamedTextColor.YELLOW, TextDecoration.BOLD))
+        ));
+        body.add(DialogBody.plainMessage(
+                Component.text("BlueMap Preview: ", NamedTextColor.GRAY)
+                        .append(Component.text(bmLive ? "LIVE ON BLUEMAP — Inspect placement now!" : "Coordinates listed in chat",
+                                bmLive ? NamedTextColor.GREEN : NamedTextColor.YELLOW, TextDecoration.BOLD))
+        ));
+        for (AirportLayout.AirportRunwaySpec r : layout.getRunways()) {
+            body.add(DialogBody.plainMessage(
+                    Component.text("  • " + r.registeredName() + " (4,000m)", NamedTextColor.WHITE)
+            ));
+        }
+
+        List<ActionButton> actions = List.of(
+                button(Component.text("CONFIRM & BUILD AIRPORT", NamedTextColor.GREEN, TextDecoration.BOLD),
+                        Component.text("Clear preview markers, start building, and auto-register all 3 runways", NamedTextColor.GRAY),
+                        220,
+                        p -> airportBuilder.confirmBuild(p)),
+                button(Component.text("Cancel Preview (Remove BlueMap Markers)", NamedTextColor.RED, TextDecoration.BOLD),
+                        null,
+                        220,
+                        p -> {
+                            airportBuilder.cancelPreview(p);
+                            openAirportSetupDialog(p);
+                        }),
+                button(Component.text("Change Name / Settings", NamedTextColor.YELLOW),
+                        null,
+                        220,
+                        this::openAirportSetupDialog)
+        );
+
+        boolean cf = HudTheme.useCustomFont(player);
+        Component title = HudTheme.icon(cf, HudTheme.GLYPH_AIRPORT, "✈", NamedTextColor.GOLD)
+                .append(Component.text("Confirm Airport Placement", NamedTextColor.GOLD, TextDecoration.BOLD));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(title)
+                        .body(body)
                         .canCloseWithEscape(true)
                         .build())
                 .type(DialogType.multiAction(actions).columns(1).build()));

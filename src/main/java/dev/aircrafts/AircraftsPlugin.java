@@ -1,5 +1,6 @@
 package dev.aircrafts;
 
+import dev.aircrafts.airport.AirportBuilder;
 import dev.aircrafts.cockpit.CockpitMenu;
 import dev.aircrafts.cockpit.PilotInventoryManager;
 import dev.aircrafts.command.AircraftCommand;
@@ -32,6 +33,7 @@ public final class AircraftsPlugin extends JavaPlugin {
     private OilFuelManager oilFuelManager;
     private RunwayRegistry runwayRegistry;
     private RunwayBuilder runwayBuilder;
+    private AirportBuilder airportBuilder;
     private AircraftResourcePackInstaller resourcePackInstaller;
     private AircraftManager aircraftManager;
     private CockpitMenu cockpitMenu;
@@ -51,17 +53,18 @@ public final class AircraftsPlugin extends JavaPlugin {
         this.runwayRegistry = new RunwayRegistry(this);
         this.runwayRegistry.loadAll();
         this.runwayBuilder = new RunwayBuilder(this);
+        this.airportBuilder = new AirportBuilder(this, runwayRegistry);
         this.resourcePackInstaller = new AircraftResourcePackInstaller(this);
         this.aircraftManager = new AircraftManager(this, pilotInventoryManager, runwayRegistry);
         this.cockpitMenu = new CockpitMenu(this, aircraftManager, pilotInventoryManager,
-                oilFuelManager, runwayRegistry, runwayBuilder, resourcePackInstaller);
+                oilFuelManager, runwayRegistry, runwayBuilder, airportBuilder, resourcePackInstaller);
 
         AircraftListener listener = new AircraftListener(this, aircraftManager, pilotInventoryManager,
                 oilFuelManager, cockpitMenu, runwayRegistry);
         getServer().getPluginManager().registerEvents(listener, this);
 
         AircraftCommand cmd = new AircraftCommand(this, aircraftManager, pilotInventoryManager, oilFuelManager, cockpitMenu,
-                runwayRegistry, runwayBuilder, resourcePackInstaller);
+                runwayRegistry, runwayBuilder, airportBuilder, resourcePackInstaller);
         PluginCommand pluginCmd = getCommand("aircraft");
         if (pluginCmd != null) {
             pluginCmd.setExecutor(cmd);
@@ -98,6 +101,9 @@ public final class AircraftsPlugin extends JavaPlugin {
         if (runwayBuilder != null) {
             runwayBuilder.cancelAll();
         }
+        if (airportBuilder != null) {
+            airportBuilder.shutdown();
+        }
         if (aircraftManager != null) {
             aircraftManager.stop();
             aircraftManager.saveAllAircrafts();
@@ -132,5 +138,9 @@ public final class AircraftsPlugin extends JavaPlugin {
 
     public NamespacedKey getAircraftRoleKey() {
         return aircraftRoleKey;
+    }
+
+    public AircraftBlueMapBridge getBlueMapBridge() {
+        return blueMapBridge;
     }
 }

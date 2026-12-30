@@ -1,5 +1,6 @@
 package dev.aircrafts.integration;
 
+import com.flowpowered.math.vector.Vector2d;
 import com.flowpowered.math.vector.Vector2i;
 import com.flowpowered.math.vector.Vector3d;
 import de.bluecolored.bluemap.api.BlueMapAPI;
@@ -9,9 +10,12 @@ import de.bluecolored.bluemap.api.markers.HtmlMarker;
 import de.bluecolored.bluemap.api.markers.LineMarker;
 import de.bluecolored.bluemap.api.markers.MarkerSet;
 import de.bluecolored.bluemap.api.markers.POIMarker;
+import de.bluecolored.bluemap.api.markers.ShapeMarker;
 import de.bluecolored.bluemap.api.math.Color;
 import de.bluecolored.bluemap.api.math.Line;
+import de.bluecolored.bluemap.api.math.Shape;
 import dev.aircrafts.AircraftsPlugin;
+import dev.aircrafts.airport.AirportLayout;
 import dev.aircrafts.config.AircraftsConfig;
 import dev.aircrafts.flight.AircraftManager;
 import dev.aircrafts.flight.FlightMath;
@@ -51,6 +55,7 @@ import java.util.logging.Level;
 public final class AircraftBlueMapBridge {
 
     public static final String MARKER_SET_ID = "aircrafts-live-flights";
+    public static final String AIRPORT_PREVIEW_SET_ID = "aircrafts-airport-preview";
     public static final String LIVE_SCRIPT_PATH = "assets/aircrafts-live.js";
     public static final String LIVE_DATA_PATH = "assets/aircrafts-live.json";
 
@@ -170,6 +175,90 @@ public final class AircraftBlueMapBridge {
     private void clearAllMarkers(BlueMapAPI api) {
         for (BlueMapMap map : api.getMaps()) {
             map.getMarkerSets().remove(MARKER_SET_ID);
+        }
+    }
+
+    public boolean isBlueMapAvailable() {
+        return this.blueMapApi != null;
+    }
+
+    /**
+     * Renders a full 3-runway 4km International Airport footprint preview on BlueMap using ShapeMarkers & POIs.
+     * Intentionally works even when live aircraft tracking ({@code bluemap.enabled}) is disabled in config!
+     */
+    public boolean showAirportPreview(java.util.UUID playerId, AirportLayout layout) {
+        BlueMapAPI api = this.blueMapApi;
+        if (api == null || layout == null || playerId == null) return false;
+        World world = Bukkit.getWorld(layout.getWorldName());
+        if (world == null) return false;
+        Optional<BlueMapWorld> bmWorldOpt = api.getWorld(world);
+        if (bmWorldOpt.isEmpty()) return false;
+
+        clearAirportPreview(playerId);
+        String prefix = "preview-" + playerId.toString().substring(0, 8) + "-";
+        List<AirportLayout.FootprintBox> boxes = layout.getPreviewFootprints();
+
+        for (BlueMapMap map : bmWorldOpt.get().getMaps()) {
+            MarkerSet set = map.getMarkerSets().computeIfAbsent(AIRPORT_PREVIEW_SET_ID, id ->
+                    MarkerSet.builder()
+                            .label("Airport Build Preview (Aircrafts)")
+                            .toggleable(true)
+                            .defaultHidden(false)
+                            .build());
+
+            for (AirportLayout.FootprintBox box : boxes) {
+                Shape rect = Shape.createRect(
+                        new Vector2d(box.minX(), box.minZ()),
+                        new Vector2d(box.maxX() + 1, box.maxZ() + 1)
+                );
+                ShapeMarker shapeMarker = ShapeMarker.builder()
+                        .label("[PREVIEW] " + box.label())
+                        .shape(rect, (float) box.y())
+                        .fillColor(new Color(box.colorR(), box.colorG(), box.colorB(), 0.28f))
+                        .lineColor(new Color(box.colorR(), box.colorG(), box.colorB(), 0.95f))
+                        .lineWidth(3)
+                        .depthTestEnabled(false)
+                        .detail(String.format("<b>Airport Preview: %s</b><br>%s<br>Y=%d | Clear Above: <b>%s</b><br><i>Confirm in-game to build!</i>",
+                                escapeHtml(layout.getAirportName()), escapeHtml(box.label()),
+                                layout.getDeckY(), layout.isClearAbove() ? "YES" : "NO"))
+                        .build();
+                set.put(prefix + "shape-" + box.id(), shapeMarker);
+
+                POIMarker poi = POIMarker.builder()
+                        .label("[PREVIEW] " + box.label())
+                        .position(box.centerX(), box.y() + 2.0, box.centerZ())
+                        .detail(String.format("<b>%s</b><br>Airport: %s<br>Center: %.0f, %d, %.0f",
+                                escapeHtml(box.label()), escapeHtml(layout.getAirportName()),
+                                box.centerX(), layout.getDeckY(), box.centerZ()))
+                        .build();
+                set.put(prefix + "poi-" + box.id(), poi);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Clears all BlueMap airport preview markers created by the given player.
+     */
+    public void clearAirportPreview(java.util.UUID playerId) {
+        BlueMapAPI api = this.blueMapApi;
+        if (api == null || playerId == null) return;
+        String prefix = "preview-" + playerId.toString().substring(0, 8) + "-";
+        for (BlueMapMap map : api.getMaps()) {
+            MarkerSet set = map.getMarkerSets().get(AIRPORT_PREVIEW_SET_ID);
+            if (set == null) continue;
+            List<String> toRemove = new ArrayList<>();
+            for (String key : set.getMarkers().keySet()) {
+                if (key.startsWith(prefix)) {
+                    toRemove.add(key);
+                }
+            }
+            for (String key : toRemove) {
+                set.remove(key);
+            }
+            if (set.getMarkers().isEmpty()) {
+                map.getMarkerSets().remove(AIRPORT_PREVIEW_SET_ID);
+            }
         }
     }
 
