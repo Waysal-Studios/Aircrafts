@@ -13,6 +13,7 @@ import org.bukkit.entity.Player;
  */
 public final class HudTheme {
 
+    public static final Key DEFAULT_FONT = Key.key("minecraft", "default");
     public static final Key HUD_FONT = Key.key("aircrafts", "hud");
 
     public static final String GLYPH_787_BADGE = "\uE700";
@@ -53,8 +54,9 @@ public final class HudTheme {
 
     public static Component icon(boolean customFont, String glyph, String fallback, TextColor fallbackColor) {
         if (customFont) {
-            return Component.text(glyph, NamedTextColor.WHITE).font(HUD_FONT)
-                    .append(Component.text(" ").font(Key.key("minecraft", "default")));
+            return Component.empty().font(DEFAULT_FONT)
+                    .append(Component.text(glyph, NamedTextColor.WHITE).font(HUD_FONT))
+                    .append(Component.text(" "));
         }
         return Component.text(fallback + " ", fallbackColor);
     }
@@ -67,7 +69,8 @@ public final class HudTheme {
             for (int i = 0; i < segments; i++) {
                 sb.append(i < filled ? filledGlyph : GLYPH_BAR_EMPTY);
             }
-            return Component.text(sb.toString(), NamedTextColor.WHITE).font(HUD_FONT);
+            return Component.empty().font(DEFAULT_FONT)
+                    .append(Component.text(sb.toString(), NamedTextColor.WHITE).font(HUD_FONT));
         }
         StringBuilder on = new StringBuilder();
         StringBuilder off = new StringBuilder();
