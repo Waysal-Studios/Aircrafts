@@ -170,16 +170,15 @@ public final class CockpitMenu {
                     150,
                     aircraftManager::startLandingApproach
             ));
-            var otherSideOpt = aircraftManager.findOtherSideOfRunway(ac);
-            String taxiTooltip = otherSideOpt
-                    .map(t -> String.format("Auto-taxi %.0fm to the other side of %s (RWY %s)",
-                            t.distanceBlocks(), t.runwayName(), t.designation()))
-                    .orElse("Auto-taxi automatically to the opposite side of your runway");
+            var taxiRwyOpt = aircraftManager.findRelevantRunwayForTaxi(ac);
+            String taxiTooltip = taxiRwyOpt
+                    .map(r -> String.format("Choose Start or End/Stop side of %s (%.0fm) to auto-taxi to", r.getName(), r.getLength()))
+                    .orElse("Choose Start or End/Stop side of your runway to auto-taxi to");
             actions.add(button(
-                    Component.text("Auto-Taxi Other Side", NamedTextColor.YELLOW, TextDecoration.BOLD),
+                    Component.text("Auto-Taxi Runway Side", NamedTextColor.YELLOW, TextDecoration.BOLD),
                     Component.text(taxiTooltip, NamedTextColor.GRAY),
                     150,
-                    aircraftManager::startAutoTaxiToOtherSide
+                    this::openAutoTaxiDialog
             ));
             actions.add(button(
                     Component.text("Autopilot & Flight Plan", NamedTextColor.AQUA, TextDecoration.BOLD),
@@ -583,6 +582,80 @@ public final class CockpitMenu {
                         .canCloseWithEscape(true)
                         .build())
                 .type(DialogType.multiAction(actions).columns(2).build()));
+
+        player.showDialog(dialog);
+    }
+
+    // -------------------------------------------------------------------------
+    // 1e. Auto-Taxi Runway Side Selector Dialog (Start Side vs End/Stop Side)
+    // -------------------------------------------------------------------------
+
+    public void openAutoTaxiDialog(Player player) {
+        Boeing787Aircraft ac = resolveTargetAircraft(player);
+        if (ac == null) {
+            openCockpit(player);
+            return;
+        }
+
+        var rwyOpt = aircraftManager.findRelevantRunwayForTaxi(ac);
+        List<DialogBody> body = new ArrayList<>();
+        List<ActionButton> actions = new ArrayList<>();
+
+        if (rwyOpt.isPresent()) {
+            SavedRunway rwy = rwyOpt.get();
+            var startTarget = AircraftManager.computeRunwaySideTarget(rwy, false, ac.getX(), ac.getZ());
+            var endTarget = AircraftManager.computeRunwaySideTarget(rwy, true, ac.getX(), ac.getZ());
+            boolean endIsFarther = endTarget.distanceBlocks() >= startTarget.distanceBlocks();
+
+            body.add(DialogBody.plainMessage(Component.text("Runway: " + rwy.getName(), NamedTextColor.AQUA, TextDecoration.BOLD)
+                    .append(Component.text(String.format(" (%.0fm | RWY %s / %s)",
+                            rwy.getLength(), rwy.getDesignation(false), rwy.getDesignation(true)), NamedTextColor.GRAY))));
+            body.add(DialogBody.plainMessage(Component.text("Choose which side of the runway to auto-taxi to. On arrival, your 787 lines up facing down the runway!", NamedTextColor.YELLOW)));
+
+            actions.add(button(
+                    Component.text(String.format("Start Side (RWY %s • %.0fm)", startTarget.designation(), startTarget.distanceBlocks()),
+                            !endIsFarther ? NamedTextColor.GREEN : NamedTextColor.YELLOW, TextDecoration.BOLD),
+                    Component.text(String.format("Taxi to Start Block (%.0f, %.0f, %.0f) and line up facing End",
+                            startTarget.targetX(), startTarget.targetY(), startTarget.targetZ()), NamedTextColor.GRAY),
+                    200,
+                    p -> aircraftManager.startAutoTaxiToRunwaySide(p, false)
+            ));
+            actions.add(button(
+                    Component.text(String.format("End / Stop Side (RWY %s • %.0fm)", endTarget.designation(), endTarget.distanceBlocks()),
+                            endIsFarther ? NamedTextColor.GREEN : NamedTextColor.AQUA, TextDecoration.BOLD),
+                    Component.text(String.format("Taxi to End/Stop Block (%.0f, %.0f, %.0f) and line up facing Start",
+                            endTarget.targetX(), endTarget.targetY(), endTarget.targetZ()), NamedTextColor.GRAY),
+                    200,
+                    p -> aircraftManager.startAutoTaxiToRunwaySide(p, true)
+            ));
+            actions.add(button(
+                    Component.text("Auto-Taxi Farther (Other) Side", NamedTextColor.GOLD, TextDecoration.BOLD),
+                    Component.text("Automatically taxi to whichever end is farther away", NamedTextColor.GRAY),
+                    200,
+                    aircraftManager::startAutoTaxiToOtherSide
+            ));
+        } else {
+            body.add(DialogBody.plainMessage(Component.text(
+                    "No saved runway found nearby! Place Start & End marker blocks (/aircraft block <name>) or select a runway in Autopilot & Flight Plan.",
+                    NamedTextColor.YELLOW)));
+        }
+
+        if (ac.getPhase() == dev.aircrafts.flight.FlightPhase.TAXIING) {
+            actions.add(button(
+                    Component.text("Stop Auto-Taxi", NamedTextColor.RED, TextDecoration.BOLD),
+                    Component.text("Cancel active auto-taxi and park immediately", NamedTextColor.GRAY),
+                    200,
+                    aircraftManager::abortFlightOperation
+            ));
+        }
+        actions.add(backButton("Back to Cockpit", this::openCockpit));
+
+        Dialog dialog = Dialog.create(b -> b.empty()
+                .base(DialogBase.builder(Component.text("Auto-Taxi Runway Side", NamedTextColor.YELLOW, TextDecoration.BOLD))
+                        .body(body)
+                        .canCloseWithEscape(true)
+                        .build())
+                .type(DialogType.multiAction(actions).columns(1).build()));
 
         player.showDialog(dialog);
     }

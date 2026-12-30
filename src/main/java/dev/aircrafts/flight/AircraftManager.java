@@ -879,6 +879,7 @@ public final class AircraftManager {
 
     public record RunwayOtherSideTarget(
             String runwayName,
+            String sideLabel,
             String designation,
             double targetX,
             double targetY,
@@ -888,17 +889,17 @@ public final class AircraftManager {
     ) {}
 
     /**
-     * Resolves the opposite end of the runway the aircraft is currently on or closest to
-     * (checking selected takeoff/landing runway first, then nearest complete saved runway in the same world).
+     * Finds the complete saved runway the aircraft is currently on, closest to, or has selected
+     * in its flight plan (same world).
      */
-    public Optional<RunwayOtherSideTarget> findOtherSideOfRunway(Boeing787Aircraft ac) {
+    public Optional<SavedRunway> findRelevantRunwayForTaxi(Boeing787Aircraft ac) {
         if (ac == null || ac.getWorld() == null) return Optional.empty();
         String worldName = ac.getWorld().getName();
 
         SavedRunway chosen = null;
         double bestEdgeDist = Double.MAX_VALUE;
 
-        // 1. Prefer the runway the aircraft is physically closest to (if within 120m of either end or along it)
+        // 1. Prefer the runway the aircraft is physically closest to (if within 120m of corridor or 250m of an end)
         for (SavedRunway rwy : runwayRegistry.getCompleteRunwaysInWorld(worldName)) {
             double dStart = Math.hypot(rwy.getStartX() - ac.getX(), rwy.getStartZ() - ac.getZ());
             double dEnd = Math.hypot(rwy.getEndX() - ac.getX(), rwy.getEndZ() - ac.getZ());
@@ -929,8 +930,30 @@ public final class AircraftManager {
             }
         }
 
-        if (chosen == null) return Optional.empty();
-        return Optional.of(computeOtherSideTarget(chosen, ac.getX(), ac.getZ()));
+        return Optional.ofNullable(chosen);
+    }
+
+    /**
+     * Resolves the opposite (farther) end of the runway the aircraft is currently on or closest to.
+     */
+    public Optional<RunwayOtherSideTarget> findOtherSideOfRunway(Boeing787Aircraft ac) {
+        return findRelevantRunwayForTaxi(ac).map(rwy -> computeOtherSideTarget(rwy, ac.getX(), ac.getZ()));
+    }
+
+    /**
+     * Computes a taxi target for a specific side of a saved runway:
+     * {@code toEndSide = false} targets the Start side (lined up Start -> End);
+     * {@code toEndSide = true} targets the End/Stop side (lined up End -> Start).
+     */
+    public static RunwayOtherSideTarget computeRunwaySideTarget(SavedRunway rwy, boolean toEndSide, double curX, double curZ) {
+        double tx = toEndSide ? rwy.getEndX() : rwy.getStartX();
+        double ty = toEndSide ? rwy.getEndY() : rwy.getStartY();
+        double tz = toEndSide ? rwy.getEndZ() : rwy.getStartZ();
+        double dist = Math.hypot(tx - curX, tz - curZ);
+        float arrivalYaw = rwy.getHeadingYaw(toEndSide);
+        String designation = rwy.getDesignation(toEndSide);
+        String sideLabel = toEndSide ? "End/Stop Side" : "Start Side";
+        return new RunwayOtherSideTarget(rwy.getName(), sideLabel, designation, tx, ty, tz, dist, arrivalYaw);
     }
 
     public static RunwayOtherSideTarget computeOtherSideTarget(SavedRunway rwy, double curX, double curZ) {
@@ -938,18 +961,18 @@ public final class AircraftManager {
         double dEnd = Math.hypot(rwy.getEndX() - curX, rwy.getEndZ() - curZ);
         // Go to whichever end is farther away (the opposite side of the runway!)
         boolean targetIsEnd = dEnd >= dStart;
-        double tx = targetIsEnd ? rwy.getEndX() : rwy.getStartX();
-        double ty = targetIsEnd ? rwy.getEndY() : rwy.getStartY();
-        double tz = targetIsEnd ? rwy.getEndZ() : rwy.getStartZ();
-        double dist = targetIsEnd ? dEnd : dStart;
-        // Once arrived at the other end, line up nose facing back down the runway ready for takeoff!
-        boolean reverseTakeoffFromTarget = targetIsEnd;
-        float arrivalYaw = rwy.getHeadingYaw(reverseTakeoffFromTarget);
-        String designation = rwy.getDesignation(reverseTakeoffFromTarget);
-        return new RunwayOtherSideTarget(rwy.getName(), designation, tx, ty, tz, dist, arrivalYaw);
+        return computeRunwaySideTarget(rwy, targetIsEnd, curX, curZ);
     }
 
     public boolean startAutoTaxiToOtherSide(Player pilot) {
+        return startAutoTaxiToRunwaySide(pilot, null);
+    }
+
+    /**
+     * Starts auto-taxiing to a chosen side of the current/selected runway:
+     * {@code targetEndSide = false} -> Start Side, {@code true} -> End/Stop Side, {@code null} -> Other (farther) Side.
+     */
+    public boolean startAutoTaxiToRunwaySide(Player pilot, Boolean targetEndSide) {
         Boeing787Aircraft ac = getPilotedAircraft(pilot);
         if (ac == null) {
             pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.RED, TextDecoration.BOLD)
@@ -962,21 +985,27 @@ public final class AircraftManager {
             return false;
         }
 
-        Optional<RunwayOtherSideTarget> targetOpt = findOtherSideOfRunway(ac);
-        if (targetOpt.isEmpty()) {
+        Optional<SavedRunway> rwyOpt = findRelevantRunwayForTaxi(ac);
+        if (rwyOpt.isEmpty()) {
             pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.YELLOW, TextDecoration.BOLD)
                     .append(Component.text("No saved runway found nearby! Place Start & End blocks (/aircraft block <name>) or select a runway in Autopilot.", NamedTextColor.YELLOW)));
             return false;
         }
 
-        RunwayOtherSideTarget target = targetOpt.get();
+        SavedRunway rwy = rwyOpt.get();
+        RunwayOtherSideTarget target = (targetEndSide == null)
+                ? computeOtherSideTarget(rwy, ac.getX(), ac.getZ())
+                : computeRunwaySideTarget(rwy, targetEndSide, ac.getX(), ac.getZ());
+
         if (target.distanceBlocks() < 6.0) {
+            ac.setYaw(target.arrivalYaw());
             pilot.sendMessage(Component.text("[Taxi] ", NamedTextColor.GREEN, TextDecoration.BOLD)
-                    .append(Component.text("Already at " + target.runwayName() + " (RWY " + target.designation() + ")!", NamedTextColor.GREEN)));
+                    .append(Component.text("Already at " + target.runwayName() + " " + target.sideLabel()
+                            + " (RWY " + target.designation() + ") — lined up for takeoff!", NamedTextColor.GREEN)));
             return false;
         }
 
-        String label = target.runwayName() + " Other Side (RWY " + target.designation() + ")";
+        String label = target.runwayName() + " " + target.sideLabel() + " (RWY " + target.designation() + ")";
         ac.setTaxiTarget(target.targetX(), target.targetY(), target.targetZ(), label, target.arrivalYaw());
         ac.setPhase(FlightPhase.TAXIING, currentTick);
         ac.setAutopilotEnabled(false);

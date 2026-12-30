@@ -197,6 +197,17 @@ class AircraftsTest {
         assertEquals(0.0, fromEnd.targetZ(), 0.01);
         assertEquals(1980.0, fromEnd.distanceBlocks(), 0.01);
         assertEquals(rwy.getHeadingYaw(false), fromEnd.arrivalYaw(), 0.1f);
+
+        // Explicit side selection from middle of runway (Start Side vs End/Stop Side)
+        var pickStart = dev.aircrafts.flight.AircraftManager.computeRunwaySideTarget(rwy, false, 0.0, 700.0);
+        assertEquals(0.0, pickStart.targetZ(), 0.01);
+        assertEquals("Start Side", pickStart.sideLabel());
+        assertEquals(rwy.getHeadingYaw(false), pickStart.arrivalYaw(), 0.1f);
+
+        var pickEnd = dev.aircrafts.flight.AircraftManager.computeRunwaySideTarget(rwy, true, 0.0, 700.0);
+        assertEquals(2000.0, pickEnd.targetZ(), 0.01);
+        assertEquals("End/Stop Side", pickEnd.sideLabel());
+        assertEquals(rwy.getHeadingYaw(true), pickEnd.arrivalYaw(), 0.1f);
     }
 
     @Test

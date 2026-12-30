@@ -145,7 +145,24 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
             }
             case "takeoff" -> aircraftManager.startTakeoffRoll(player);
             case "land", "approach" -> aircraftManager.startLandingApproach(player);
-            case "taxi", "autotaxi" -> aircraftManager.startAutoTaxiToOtherSide(player);
+            case "taxi", "autotaxi" -> {
+                if (args.length >= 2) {
+                    String sideArg = args[1].toLowerCase(Locale.ROOT);
+                    if (sideArg.equals("start")) {
+                        aircraftManager.startAutoTaxiToRunwaySide(player, false);
+                    } else if (sideArg.equals("end") || sideArg.equals("stop")) {
+                        aircraftManager.startAutoTaxiToRunwaySide(player, true);
+                    } else if (sideArg.equals("other") || sideArg.equals("far")) {
+                        aircraftManager.startAutoTaxiToOtherSide(player);
+                    } else if (sideArg.equals("cancel") || sideArg.equals("off")) {
+                        aircraftManager.abortFlightOperation(player);
+                    } else {
+                        cockpitMenu.openAutoTaxiDialog(player);
+                    }
+                } else {
+                    cockpitMenu.openAutoTaxiDialog(player);
+                }
+            }
             case "inventory", "inv", "bag", "realinv" -> pilotInventoryManager.openRealInventoryChest(player);
             case "hud", "pfd", "scoreboard" -> aircraftManager.toggleCockpitHud(player);
             case "gear", "lg" -> {
@@ -354,6 +371,7 @@ public final class AircraftCommand implements CommandExecutor, TabCompleter {
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
                 case "board" -> filterPrefix(args[1], List.of("cockpit", "cabin"));
+                case "taxi", "autotaxi" -> filterPrefix(args[1], List.of("start", "end", "stop", "other", "cancel"));
                 case "gear", "lg" -> filterPrefix(args[1], List.of("toggle", "down", "up"));
                 case "engine", "engines", "eng" -> filterPrefix(args[1], List.of("start", "stop", "toggle", "left", "right", "all", "fail"));
                 case "error", "errors", "fail", "fault" -> filterPrefix(args[1], List.of("leftfire", "rightfire", "leftfail", "rightfail", "gear", "fuelleak", "ap", "fix"));
